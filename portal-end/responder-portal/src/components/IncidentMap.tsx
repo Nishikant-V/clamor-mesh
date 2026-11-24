@@ -251,6 +251,11 @@ function patchLeafletHeatZoomAnimation() {
   }
 
   // Stock checks `_animating` (never set on Leaflet 1.x) so mid-zoom redraws fight CSS transforms.
+  const originalRedraw = proto._redraw
+  proto._redraw = function (this: HeatLayerInternal) {
+    if (!this._map) return
+    originalRedraw?.call(this)
+  }
   proto.redraw = function (this: HeatLayerInternal) {
     const map = this._map as L.Map & { _animatingZoom?: boolean }
     if (this._heat && !this._frame && map && !map._animatingZoom) {

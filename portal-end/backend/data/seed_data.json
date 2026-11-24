@@ -1,6 +1,3059 @@
 {
-  "users": [],
-  "reports": [],
-  "nodes": [],
-  "messages": []
+  "users": [
+    {
+      "user_id": 1034,
+      "name": "User 1034",
+      "phone": "5551034",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 3028,
+      "name": "User 3028",
+      "phone": "5553028",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 3387,
+      "name": "User 3387",
+      "phone": "5553387",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 4342,
+      "name": "User 4342",
+      "phone": "5554342",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 4577,
+      "name": "User 4577",
+      "phone": "5554577",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 4724,
+      "name": "User 4724",
+      "phone": "5554724",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 5729,
+      "name": "User 5729",
+      "phone": "5555729",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 6221,
+      "name": "Amit Saxena",
+      "phone": "+91-9896497341",
+      "first_seen": "2026-11-23T08:28:59.452834",
+      "last_seen": "2026-11-23T08:28:59.452834"
+    },
+    {
+      "user_id": 6231,
+      "name": "Meera Sen",
+      "phone": "+91-9874451607",
+      "first_seen": "2026-11-23T08:55:59.452834",
+      "last_seen": "2026-11-23T08:55:59.452834"
+    },
+    {
+      "user_id": 6393,
+      "name": "Rajesh Nair",
+      "phone": "+91-9869049104",
+      "first_seen": "2026-11-23T08:22:59.452834",
+      "last_seen": "2026-11-23T08:22:59.452834"
+    },
+    {
+      "user_id": 6504,
+      "name": "Karthik Menon",
+      "phone": "+91-9831945761",
+      "first_seen": "2026-11-23T10:14:59.452834",
+      "last_seen": "2026-11-23T10:14:59.452834"
+    },
+    {
+      "user_id": 6515,
+      "name": "Tanvi Kulkarni",
+      "phone": "+91-9846498515",
+      "first_seen": "2026-11-23T09:44:59.452834",
+      "last_seen": "2026-11-23T09:44:59.452834"
+    },
+    {
+      "user_id": 6879,
+      "name": "Deepak Verma",
+      "phone": "+91-9838888116",
+      "first_seen": "2026-11-23T09:56:59.452834",
+      "last_seen": "2026-11-23T09:56:59.452834"
+    },
+    {
+      "user_id": 6949,
+      "name": "Siddharth Roy",
+      "phone": "+91-9898149821",
+      "first_seen": "2026-11-23T09:34:59.452834",
+      "last_seen": "2026-11-23T09:34:59.452834"
+    },
+    {
+      "user_id": 7084,
+      "name": "Rohan Mehta",
+      "phone": "+91-9888041509",
+      "first_seen": "2026-11-23T08:39:59.452834",
+      "last_seen": "2026-11-23T08:39:59.452834"
+    },
+    {
+      "user_id": 7109,
+      "name": "Priya Patel",
+      "phone": "+91-9815206510",
+      "first_seen": "2026-11-23T08:20:59.452834",
+      "last_seen": "2026-11-23T08:20:59.452834"
+    },
+    {
+      "user_id": 7116,
+      "name": "Neha Gupta",
+      "phone": "+91-9841748670",
+      "first_seen": "2026-11-23T08:59:59.452834",
+      "last_seen": "2026-11-23T08:59:59.452834"
+    },
+    {
+      "user_id": 7339,
+      "name": "Harish Bhat",
+      "phone": "+91-9897224470",
+      "first_seen": "2026-11-23T10:07:59.452834",
+      "last_seen": "2026-11-23T10:07:59.452834"
+    },
+    {
+      "user_id": 7501,
+      "name": "User 7501",
+      "phone": "5557501",
+      "first_seen": "2026-11-21T17:26:02.888660",
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "user_id": 7611,
+      "name": "Aarav Sharma",
+      "phone": "+91-9815256318",
+      "first_seen": "2026-11-23T09:51:59.452834",
+      "last_seen": "2026-11-23T09:51:59.452834"
+    },
+    {
+      "user_id": 7680,
+      "name": "Manoj Kumar",
+      "phone": "+91-9823264966",
+      "first_seen": "2026-11-23T09:07:59.452834",
+      "last_seen": "2026-11-23T09:07:59.452834"
+    },
+    {
+      "user_id": 7970,
+      "name": "Sunita Iyer",
+      "phone": "+91-9855785198",
+      "first_seen": "2026-11-23T09:37:59.452834",
+      "last_seen": "2026-11-23T09:37:59.452834"
+    },
+    {
+      "user_id": 8086,
+      "name": "Divya Pillai",
+      "phone": "+91-9830132767",
+      "first_seen": "2026-11-23T09:26:59.452834",
+      "last_seen": "2026-11-23T09:26:59.452834"
+    },
+    {
+      "user_id": 8348,
+      "name": "Varun Das",
+      "phone": "+91-9869328064",
+      "first_seen": "2026-11-23T08:20:59.452834",
+      "last_seen": "2026-11-23T08:20:59.452834"
+    },
+    {
+      "user_id": 8472,
+      "name": "Vikram Rao",
+      "phone": "+91-9843872563",
+      "first_seen": "2026-11-23T09:39:59.452834",
+      "last_seen": "2026-11-23T09:39:59.452834"
+    },
+    {
+      "user_id": 8688,
+      "name": "Ananya Desai",
+      "phone": "+91-9820765029",
+      "first_seen": "2026-11-23T09:52:59.452834",
+      "last_seen": "2026-11-23T09:52:59.452834"
+    },
+    {
+      "user_id": 8871,
+      "name": "Kavita Joshi",
+      "phone": "+91-9840257429",
+      "first_seen": "2026-11-23T09:42:59.452834",
+      "last_seen": "2026-11-23T09:42:59.452834"
+    },
+    {
+      "user_id": 8949,
+      "name": "Arjun Reddy",
+      "phone": "+91-9819310401",
+      "first_seen": "2026-11-23T10:12:59.452834",
+      "last_seen": "2026-11-23T10:12:59.452834"
+    },
+    {
+      "user_id": 9159,
+      "name": "Tsering Dorje",
+      "phone": "+91-9841744725",
+      "first_seen": "2026-11-24T06:54:29.053296+00:00",
+      "last_seen": "2026-11-24T06:54:29.053296+00:00"
+    },
+    {
+      "user_id": 11170,
+      "name": "Gaurav Singhal",
+      "phone": "+91-9894579516",
+      "first_seen": "2026-11-24T07:32:29.053296+00:00",
+      "last_seen": "2026-11-24T07:32:29.053296+00:00"
+    },
+    {
+      "user_id": 11783,
+      "name": "K. R. Raman",
+      "phone": "+91-9861676908",
+      "first_seen": "2026-11-24T06:35:29.053296+00:00",
+      "last_seen": "2026-11-24T06:35:29.053296+00:00"
+    },
+    {
+      "user_id": 12630,
+      "name": "Brijesh Pandey",
+      "phone": "+91-9877032560",
+      "first_seen": "2026-11-24T07:49:29.053296+00:00",
+      "last_seen": "2026-11-24T07:49:29.053296+00:00"
+    },
+    {
+      "user_id": 13547,
+      "name": "Anita Saxena",
+      "phone": "+91-9884712995",
+      "first_seen": "2026-11-24T06:51:29.053296+00:00",
+      "last_seen": "2026-11-24T06:51:29.053296+00:00"
+    },
+    {
+      "user_id": 13702,
+      "name": "Sister Theresa",
+      "phone": "+91-9880885219",
+      "first_seen": "2026-11-24T06:49:29.053296+00:00",
+      "last_seen": "2026-11-24T06:49:29.053296+00:00"
+    },
+    {
+      "user_id": 13926,
+      "name": "Sanjay Varma",
+      "phone": "+91-9882112912",
+      "first_seen": "2026-11-24T07:02:29.053296+00:00",
+      "last_seen": "2026-11-24T07:02:29.053296+00:00"
+    },
+    {
+      "user_id": 14476,
+      "name": "Aditya Sen",
+      "phone": "+91-9850533207",
+      "first_seen": "2026-11-24T07:20:29.053296+00:00",
+      "last_seen": "2026-11-24T07:20:29.053296+00:00"
+    },
+    {
+      "user_id": 14555,
+      "name": "Dr. Shalini Mukherji",
+      "phone": "+91-9896327309",
+      "first_seen": "2026-11-24T07:21:29.053296+00:00",
+      "last_seen": "2026-11-24T07:21:29.053296+00:00"
+    },
+    {
+      "user_id": 15642,
+      "name": "Captain Fernandez",
+      "phone": "+91-9888964125",
+      "first_seen": "2026-11-24T07:24:29.053296+00:00",
+      "last_seen": "2026-11-24T07:24:29.053296+00:00"
+    },
+    {
+      "user_id": 15950,
+      "name": "Zameer Ahmed",
+      "phone": "+91-9850334729",
+      "first_seen": "2026-11-24T06:42:29.053296+00:00",
+      "last_seen": "2026-11-24T06:42:29.053296+00:00"
+    },
+    {
+      "user_id": 16890,
+      "name": "Mohanlal Soni",
+      "phone": "+91-9815346976",
+      "first_seen": "2026-11-24T06:50:29.053296+00:00",
+      "last_seen": "2026-11-24T06:50:29.053296+00:00"
+    },
+    {
+      "user_id": 17043,
+      "name": "Vikram Chauhan",
+      "phone": "+91-9860024904",
+      "first_seen": "2026-11-24T06:38:29.053296+00:00",
+      "last_seen": "2026-11-24T06:38:29.053296+00:00"
+    },
+    {
+      "user_id": 17500,
+      "name": "Leela Nambiar",
+      "phone": "+91-9817637807",
+      "first_seen": "2026-11-24T07:06:29.053296+00:00",
+      "last_seen": "2026-11-24T07:06:29.053296+00:00"
+    },
+    {
+      "user_id": 17507,
+      "name": "Mahesh Hegde",
+      "phone": "+91-9819852020",
+      "first_seen": "2026-11-24T06:49:29.053296+00:00",
+      "last_seen": "2026-11-24T06:49:29.053296+00:00"
+    },
+    {
+      "user_id": 17661,
+      "name": "Meenakshi Sundaram",
+      "phone": "+91-9876086863",
+      "first_seen": "2026-11-24T06:48:29.053296+00:00",
+      "last_seen": "2026-11-24T06:48:29.053296+00:00"
+    },
+    {
+      "user_id": 18350,
+      "name": "Inspector R. Yadav",
+      "phone": "+91-9871177096",
+      "first_seen": "2026-11-24T07:56:29.053296+00:00",
+      "last_seen": "2026-11-24T07:56:29.053296+00:00"
+    },
+    {
+      "user_id": 18506,
+      "name": "Ashok Ghosh",
+      "phone": "+91-9812306805",
+      "first_seen": "2026-11-24T07:56:29.053296+00:00",
+      "last_seen": "2026-11-24T07:56:29.053296+00:00"
+    },
+    {
+      "user_id": 18847,
+      "name": "Kunal Bajaj",
+      "phone": "+91-9818630399",
+      "first_seen": "2026-11-24T06:55:29.053296+00:00",
+      "last_seen": "2026-11-24T06:55:29.053296+00:00"
+    },
+    {
+      "user_id": 19498,
+      "name": "Dr. Preeti Deshmukh",
+      "phone": "+91-9855699643",
+      "first_seen": "2026-11-24T07:58:29.053296+00:00",
+      "last_seen": "2026-11-24T07:58:29.053296+00:00"
+    },
+    {
+      "user_id": 65001,
+      "name": "Responder Center",
+      "phone": "",
+      "first_seen": "2026-11-24T06:35:34.758195",
+      "last_seen": "2026-11-24T06:35:34.758195"
+    }
+  ],
+  "reports": [
+    {
+      "id": 1,
+      "msg_id": 439962,
+      "attempt": 0,
+      "user_id": 5729,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 5,
+      "people": 4,
+      "needs": 209,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 77",
+      "message": "Emergency 439962",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 5,
+      "ai_summary": "An emergency report from Area 77 indicates a structural incident involving 4 people, including vulnerable individuals. The reported needs include injuries and water.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue",
+        "technical_sar",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 2,
+      "msg_id": 124693,
+      "attempt": 0,
+      "user_id": 3028,
+      "origin": 1,
+      "path": [
+        3,
+        9
+      ],
+      "category": 4,
+      "people": 4,
+      "needs": 111,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 22",
+      "message": "Emergency 124693",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "acknowledged",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 4,
+      "ai_summary": "An emergency report from Area 22 indicates four people are affected by a flood with multiple urgent needs including injuries, required rescue, mobility issues, medication, shelter, and vulnerable individuals.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue",
+        "technical_sar",
+        "coast_guard",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 3,
+      "msg_id": 388966,
+      "attempt": 0,
+      "user_id": 1034,
+      "origin": 1,
+      "path": [
+        5,
+        9
+      ],
+      "category": 5,
+      "people": 1,
+      "needs": 0,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 71",
+      "message": "Emergency 388966",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 4,
+      "ai_category": 5,
+      "ai_summary": "An emergency report from Area 71 indicates a structural incident involving one person. Immediate response is required to assess potential entrapment or structural hazards.",
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 4,
+      "msg_id": 212909,
+      "attempt": 0,
+      "user_id": 4724,
+      "origin": 2,
+      "path": [
+        1,
+        9
+      ],
+      "category": 8,
+      "people": 5,
+      "needs": 73,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 25",
+      "message": "Emergency 212909",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 4,
+      "ai_category": 1,
+      "ai_summary": "An emergency report from Area 25 indicates 5 individuals with urgent needs including injuries, medication requirements, and vulnerable populations present. Immediate dispatch is required to provide medical aid and humanitarian support.",
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 5,
+      "msg_id": 825356,
+      "attempt": 0,
+      "user_id": 4577,
+      "origin": 4,
+      "path": [
+        5,
+        9
+      ],
+      "category": 2,
+      "people": 1,
+      "needs": 214,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 80",
+      "message": "Emergency 825356",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 2,
+      "ai_summary": "Single person is trapped in Area 80 with reported mobility issues, requiring rescue, water, and assistance as a vulnerable individual.",
+      "ai_responders": [
+        "technical_sar",
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 6,
+      "msg_id": 583167,
+      "attempt": 0,
+      "user_id": 4577,
+      "origin": 4,
+      "path": [
+        2,
+        9
+      ],
+      "category": 4,
+      "people": 4,
+      "needs": 95,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 80",
+      "message": "Emergency 583167",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 4,
+      "ai_summary": "Four individuals in Area 80 are facing a severe flood situation with multiple critical needs including injuries, required rescue, mobility issues, and lack of medications and water among vulnerable populations.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue",
+        "technical_sar",
+        "humanitarian_care",
+        "coast_guard"
+      ]
+    },
+    {
+      "id": 7,
+      "msg_id": 233651,
+      "attempt": 0,
+      "user_id": 4342,
+      "origin": 2,
+      "path": [
+        1,
+        9
+      ],
+      "category": 4,
+      "people": 3,
+      "needs": 226,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 59",
+      "message": "Emergency 233651",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 4,
+      "ai_category": 4,
+      "ai_summary": "Three individuals in Area 59 require rescue and shelter due to flooding conditions. The situation involves vulnerable populations and necessitates immediate water-rescue and humanitarian support.",
+      "ai_responders": [
+        "coast_guard",
+        "technical_sar",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 8,
+      "msg_id": 557760,
+      "attempt": 0,
+      "user_id": 3028,
+      "origin": 1,
+      "path": [
+        5,
+        9
+      ],
+      "category": 3,
+      "people": 4,
+      "needs": 204,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Area 77",
+      "message": "Emergency 557760",
+      "created_at": "2026-11-21T17:26:02.888660",
+      "acked_at": "2026-11-21T17:26:02.888660",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 3,
+      "ai_summary": "A fire incident has been reported in Area 77 involving four people with needs including mobility assistance, medication, and vulnerability. Immediate intervention is required due to the active fire and at-risk population.",
+      "ai_responders": [
+        "fire_rescue",
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 9,
+      "msg_id": 709374,
+      "attempt": 0,
+      "user_id": 7611,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 2,
+      "people": 4,
+      "needs": 7,
+      "gps_lat": 33.7723,
+      "gps_lon": -84.3947,
+      "gps_accuracy": 6,
+      "location": "Tech Tower Basement B2",
+      "message": "Structural collapse in Basement B2, 4 people trapped under concrete debris. Heavy smoke.",
+      "created_at": "2026-11-23T09:51:59.452834",
+      "acked_at": "2026-11-23T09:51:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 2,
+      "ai_summary": "A structural collapse has occurred in the Basement B2 of Tech Tower, trapping 4 people under concrete debris with heavy smoke reported. Multiple injuries and rescue needs are present.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 10,
+      "msg_id": 771269,
+      "attempt": 0,
+      "user_id": 7109,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 3,
+      "people": 6,
+      "needs": 3,
+      "gps_lat": 33.7745,
+      "gps_lon": -84.397,
+      "gps_accuracy": 6,
+      "location": "Chemistry Annex 302",
+      "message": "Major chemical fire on 3rd floor. Toxic fumes spreading rapidly through ventilation.",
+      "created_at": "2026-11-23T08:20:59.452834",
+      "acked_at": "2026-11-23T08:20:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 7,
+      "ai_summary": "A major chemical fire on the 3rd floor of Chemistry Annex 302 has resulted in 6 people injured and requiring rescue. Toxic fumes are spreading rapidly through the ventilation system.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue",
+        "technical_sar",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 11,
+      "msg_id": 756938,
+      "attempt": 0,
+      "user_id": 8472,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 2,
+      "people": 3,
+      "needs": 2,
+      "gps_lat": 33.7738,
+      "gps_lon": -84.3912,
+      "gps_accuracy": 11,
+      "location": "Library North Tower Elevator",
+      "message": "Elevator stalled between floors 4 and 5 after power drop. Oxygen low, 3 trapped inside.",
+      "created_at": "2026-11-23T09:39:59.452834",
+      "acked_at": "2026-11-23T09:39:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 2,
+      "ai_summary": "Three people are trapped in the Library North Tower Elevator between floors 4 and 5 due to a power outage. Oxygen levels are reported as low, requiring immediate technical rescue and medical response.",
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 12,
+      "msg_id": 727058,
+      "attempt": 0,
+      "user_id": 7116,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 3,
+      "people": 2,
+      "needs": 1,
+      "gps_lat": 33.7731,
+      "gps_lon": -84.402,
+      "gps_accuracy": 7,
+      "location": "West Plaza Transformer Station",
+      "message": "Transformer blowout sparked active fire near fuel storage. Evacuation in progress.",
+      "created_at": "2026-11-23T08:59:59.452834",
+      "acked_at": "2026-11-23T08:59:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 3,
+      "ai_summary": "A transformer blowout has caused an active fire near fuel storage at the West Plaza Transformer Station. Evacuation is currently underway and two people are reported injured.",
+      "ai_responders": [
+        "fire_rescue",
+        "medical_ems",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 13,
+      "msg_id": 731671,
+      "attempt": 0,
+      "user_id": 7084,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 1,
+      "people": 1,
+      "needs": 9,
+      "gps_lat": 33.7698,
+      "gps_lon": -84.3915,
+      "gps_accuracy": 9,
+      "location": "North Avenue Commons",
+      "message": "Cardiac arrest, unconscious victim on floor. CPR initiated, automated defibrillator needed ASAP.",
+      "created_at": "2026-11-23T08:39:59.452834",
+      "acked_at": "2026-11-23T08:39:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 1,
+      "ai_summary": "An unconscious victim is in cardiac arrest at North Avenue Commons with CPR currently in progress. An automated external defibrillator (AED) and immediate emergency medical intervention are required urgently.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 14,
+      "msg_id": 807095,
+      "attempt": 0,
+      "user_id": 8688,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 1,
+      "people": 5,
+      "needs": 25,
+      "gps_lat": 33.776,
+      "gps_lon": -84.4035,
+      "gps_accuracy": 7,
+      "location": "Athletic Complex Bleachers",
+      "message": "Multiple severe heatstroke cases and dehydration among storm shelter evacuees.",
+      "created_at": "2026-11-23T09:52:59.452834",
+      "acked_at": "2026-11-23T09:52:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 4,
+      "ai_category": 1,
+      "ai_summary": "Multiple storm shelter evacuees are suffering from severe heatstroke and dehydration at the Athletic Complex Bleachers. Five individuals are affected and require urgent medical attention and hydration support.",
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 15,
+      "msg_id": 859533,
+      "attempt": 0,
+      "user_id": 6393,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 6,
+      "people": 0,
+      "needs": 2,
+      "gps_lat": 33.7752,
+      "gps_lon": -84.3955,
+      "gps_accuracy": 9,
+      "location": "Physics Research Wing B",
+      "message": "High-pressure gas line rupture detected. Hazmat perimeter and immediate cordon requested.",
+      "created_at": "2026-11-23T08:22:59.452834",
+      "acked_at": "2026-11-23T08:22:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 7,
+      "ai_summary": "High-pressure gas line rupture detected at Physics Research Wing B. A hazmat perimeter and immediate cordon have been requested.",
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 16,
+      "msg_id": 813541,
+      "attempt": 0,
+      "user_id": 6879,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 4,
+      "people": 3,
+      "needs": 6,
+      "gps_lat": 33.7765,
+      "gps_lon": -84.4005,
+      "gps_accuracy": 9,
+      "location": "Couch Park Pedestrian Tunnel",
+      "message": "Flash flood waters reached 4 feet inside underpass. 2 vehicles submerged with passengers on roof.",
+      "created_at": "2026-11-23T09:56:59.452834",
+      "acked_at": "2026-11-23T09:56:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 4,
+      "ai_summary": "Flash flood waters have reached four feet inside the Couch Park Pedestrian Tunnel, submerging two vehicles and leaving passengers stranded on the roofs. There are three people reported requiring rescue and mobility assistance.",
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 17,
+      "msg_id": 784958,
+      "attempt": 0,
+      "user_id": 8871,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 5,
+      "people": 8,
+      "needs": 6,
+      "gps_lat": 33.7712,
+      "gps_lon": -84.39,
+      "gps_accuracy": 10,
+      "location": "East Residential Hall 4",
+      "message": "Emergency fire escape collapsed. External exit blocked, residents stranded on upper floors.",
+      "created_at": "2026-11-23T09:42:59.452834",
+      "acked_at": "2026-11-23T09:42:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 5,
+      "ai_summary": "Emergency fire escape has collapsed at East Residential Hall 4, leaving eight residents stranded on upper floors with blocked external exits. Immediate rescue and technical assistance are required.",
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 18,
+      "msg_id": 831909,
+      "attempt": 0,
+      "user_id": 6949,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 1,
+      "people": 1,
+      "needs": 5,
+      "gps_lat": 33.774,
+      "gps_lon": -84.398,
+      "gps_accuracy": 8,
+      "location": "Campus Green Tent Alpha",
+      "message": "Severe compound fracture and trauma from fallen scaffolding. Tourniquet applied.",
+      "created_at": "2026-11-23T09:34:59.452834",
+      "acked_at": "2026-11-23T09:34:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 5,
+      "ai_category": 1,
+      "ai_summary": "Single patient at Campus Green Tent Alpha suffering from severe compound fracture and trauma due to fallen scaffolding. A tourniquet has already been applied, indicating critical injury requiring immediate medical intervention and potential technical extraction.",
+      "ai_responders": [
+        "medical_ems",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 19,
+      "msg_id": 861507,
+      "attempt": 0,
+      "user_id": 6515,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 4,
+      "people": 0,
+      "needs": 16,
+      "gps_lat": 33.777,
+      "gps_lon": -84.3962,
+      "gps_accuracy": 6,
+      "location": "Klaus Atrium Sub-level",
+      "message": "Main water pipe burst flooding server room. Power shut off, water extraction pumps needed.",
+      "created_at": "2026-11-23T09:44:59.452834",
+      "acked_at": "2026-11-23T09:44:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 2,
+      "ai_category": 4,
+      "ai_summary": "A main water pipe burst in the Klaus Atrium Sub-level server room, causing flooding and requiring power shutdown and water extraction pumps. No people are currently reported injured or trapped.",
+      "ai_responders": [
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 20,
+      "msg_id": 881020,
+      "attempt": 0,
+      "user_id": 8949,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 8,
+      "people": 60,
+      "needs": 48,
+      "gps_lat": 33.7735,
+      "gps_lon": -84.399,
+      "gps_accuracy": 8,
+      "location": "Student Center Main Hall",
+      "message": "Potable water exhausted for 60 evacuees. Requesting emergency bottled water and dry rations.",
+      "created_at": "2026-11-23T10:12:59.452834",
+      "acked_at": "2026-11-23T10:12:59.452834",
+      "status": "acknowledged",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 2,
+      "ai_category": 8,
+      "ai_summary": "Potable water and food supplies have been completely exhausted for 60 evacuees sheltering at the Student Center Main Hall. Emergency bottled water and dry rations are urgently requested to sustain the group.",
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 21,
+      "msg_id": 886777,
+      "attempt": 0,
+      "user_id": 7680,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 6,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7685,
+      "gps_lon": -84.393,
+      "gps_accuracy": 11,
+      "location": "South Gate Perimeter",
+      "message": "Security barrier breached by crowd trying to access shelter. Requesting crowd control support.",
+      "created_at": "2026-11-23T09:07:59.452834",
+      "acked_at": "2026-11-23T09:07:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 6,
+      "ai_summary": "The security barrier at the South Gate Perimeter has been breached by a crowd attempting to access the shelter. Law enforcement support is requested for crowd control.",
+      "ai_responders": [
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 22,
+      "msg_id": 846062,
+      "attempt": 0,
+      "user_id": 7970,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 8,
+      "people": 4,
+      "needs": 76,
+      "gps_lat": 33.7718,
+      "gps_lon": -84.3925,
+      "gps_accuracy": 5,
+      "location": "Alumni Hall Emergency Shelter",
+      "message": "Diabetic evacuees urgently need insulin refrigeration and wheelchair assistance.",
+      "created_at": "2026-11-23T09:37:59.452834",
+      "acked_at": "2026-11-23T09:37:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 1,
+      "ai_summary": "Four diabetic evacuees at Alumni Hall Emergency Shelter urgently require insulin refrigeration and wheelchair assistance. Due to vulnerable populations with critical medical needs, targeted support is required.",
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 23,
+      "msg_id": 717630,
+      "attempt": 0,
+      "user_id": 6504,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 5,
+      "people": 0,
+      "needs": 32,
+      "gps_lat": 33.773,
+      "gps_lon": -84.395,
+      "gps_accuracy": 10,
+      "location": "Architecture High-bay Studio",
+      "message": "Skylight glass shattered by hailstorm. Rain actively damaging building interior.",
+      "created_at": "2026-11-23T10:14:59.452834",
+      "acked_at": "2026-11-23T10:14:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 2,
+      "ai_category": 5,
+      "ai_summary": "A hailstorm shattered skylight glass at the Architecture High-bay Studio, allowing rain to actively damage the building interior. No people are reported injured, but shelter and structural protection needs are present.",
+      "ai_responders": []
+    },
+    {
+      "id": 24,
+      "msg_id": 744978,
+      "attempt": 0,
+      "user_id": 8086,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 8,
+      "people": 20,
+      "needs": 32,
+      "gps_lat": 33.7755,
+      "gps_lon": -84.404,
+      "gps_accuracy": 7,
+      "location": "Recreation Center Gym 2",
+      "message": "Evacuation shelter at capacity. Requesting additional 50 sleeping cots and blankets.",
+      "created_at": "2026-11-23T09:26:59.452834",
+      "acked_at": "2026-11-23T09:26:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 2,
+      "ai_category": 8,
+      "ai_summary": "The evacuation shelter at Recreation Center Gym 2 has reached capacity and is requesting an additional 50 sleeping cots and blankets for 20 people. There are no reported injuries, entrapments, or immediate life threats.",
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 25,
+      "msg_id": 771698,
+      "attempt": 0,
+      "user_id": 7339,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 8,
+      "people": 1,
+      "needs": 64,
+      "gps_lat": 33.772,
+      "gps_lon": -84.4,
+      "gps_accuracy": 14,
+      "location": "Family Assistance Desk 2",
+      "message": "Unaccompanied minor located safe, logged in registration book awaiting guardian pickup.",
+      "created_at": "2026-11-23T10:07:59.452834",
+      "acked_at": "2026-11-23T10:07:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 1,
+      "ai_category": 8,
+      "ai_summary": "An unaccompanied minor has been located safely and is currently logged at Family Assistance Desk 2 awaiting guardian pickup. No immediate medical or security threat is present.",
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 26,
+      "msg_id": 882191,
+      "attempt": 0,
+      "user_id": 6221,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.778,
+      "gps_lon": -84.401,
+      "gps_accuracy": 9,
+      "location": "Facilities Maintenance Shed",
+      "message": "Emergency diesel generator at 15% tank level. Requesting fuel delivery within 4 hours.",
+      "created_at": "2026-11-23T08:28:59.452834",
+      "acked_at": "2026-11-23T08:28:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 2,
+      "ai_category": 8,
+      "ai_summary": "Facilities maintenance shed reports emergency diesel generator is at 15% fuel capacity and requests a fuel delivery within 4 hours to maintain power.",
+      "ai_responders": []
+    },
+    {
+      "id": 27,
+      "msg_id": 771782,
+      "attempt": 0,
+      "user_id": 6231,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 8,
+      "gps_lat": 33.7762,
+      "gps_lon": -84.3975,
+      "gps_accuracy": 13,
+      "location": "Civil Engineering Yard",
+      "message": "First aid supplies restock requested: bandages, antiseptic and splints.",
+      "created_at": "2026-11-23T08:55:59.452834",
+      "acked_at": "2026-11-23T08:55:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 1,
+      "ai_category": 1,
+      "ai_summary": "First aid supplies restock requested at the Civil Engineering Yard, including bandages, antiseptic, and splints, with zero people reported injured.",
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 28,
+      "msg_id": 795235,
+      "attempt": 0,
+      "user_id": 8348,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7775,
+      "gps_lon": -84.405,
+      "gps_accuracy": 15,
+      "location": "Eco Commons West Meadow",
+      "message": "Testing off-grid mesh signal range and battery telemetry. Node operational.",
+      "created_at": "2026-11-23T08:20:59.452834",
+      "acked_at": "2026-11-23T08:20:59.452834",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 1,
+      "ai_category": 8,
+      "ai_summary": "System test message received from Eco Commons West Meadow verifying off-grid mesh signal range and battery telemetry. No emergency, injuries, or assistance requested.",
+      "ai_responders": []
+    },
+    {
+      "id": 29,
+      "msg_id": 1268917629,
+      "attempt": 0,
+      "user_id": 65001,
+      "origin": 10,
+      "path": [
+        10
+      ],
+      "category": 8,
+      "people": 1,
+      "needs": 0,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Responder Center",
+      "message": "SOS alert activated from Responder Center",
+      "created_at": "2026-11-24T06:35:34.768389",
+      "acked_at": "2026-11-24T06:35:34.768389",
+      "status": "acknowledged",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 8,
+      "ai_summary": "An SOS alert was activated from the Responder Center involving one person. Specific incident details or needs were not provided in the message.",
+      "ai_responders": [
+        "law_enforcement",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 30,
+      "msg_id": 841136622,
+      "attempt": 0,
+      "user_id": 65001,
+      "origin": 10,
+      "path": [
+        10
+      ],
+      "category": 8,
+      "people": 1,
+      "needs": 0,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Responder Center",
+      "message": "SOS alert activated from Responder Center",
+      "created_at": "2026-11-24T06:35:47.840675",
+      "acked_at": "2026-11-24T06:35:47.840675",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 8,
+      "ai_summary": "An SOS alert was activated from the Responder Center with no specified category, needs, or GPS data. One person is reported involved.",
+      "ai_responders": [
+        "law_enforcement",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 31,
+      "msg_id": 383287527,
+      "attempt": 0,
+      "user_id": 65001,
+      "origin": 10,
+      "path": [
+        10
+      ],
+      "category": 8,
+      "people": 1,
+      "needs": 0,
+      "gps_lat": null,
+      "gps_lon": null,
+      "gps_accuracy": null,
+      "location": "Responder Center",
+      "message": "SOS alert activated from Responder Center",
+      "created_at": "2026-11-24T07:32:53.415577",
+      "acked_at": "2026-11-24T07:32:53.415577",
+      "status": "resolved",
+      "resolved": true,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 8,
+      "ai_summary": "An SOS alert was activated from the Responder Center involving one person. No specific details regarding injury, entrapment, or immediate hazards were provided in the initial message.",
+      "ai_responders": [
+        "medical_ems",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 32,
+      "msg_id": 846203,
+      "attempt": 0,
+      "user_id": 14476,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 2,
+      "people": 15,
+      "needs": 7,
+      "gps_lat": 33.7785,
+      "gps_lon": -84.389,
+      "gps_accuracy": 7,
+      "location": "Metro Station Tunnel Sector 4",
+      "message": "Train derailment inside underground tunnel. 2 coaches derailed, 15+ passengers trapped in dark with structural debris.",
+      "created_at": "2026-11-24T07:20:29.053296+00:00",
+      "acked_at": "2026-11-24T07:20:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 33,
+      "msg_id": 726197,
+      "attempt": 0,
+      "user_id": 14555,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 1,
+      "people": 8,
+      "needs": 13,
+      "gps_lat": 33.771,
+      "gps_lon": -84.385,
+      "gps_accuracy": 9,
+      "location": "Memorial Hospital ICU Wing 2",
+      "message": "Backup diesel generator failed after storm surge. 8 critical ventilator patients on manual bag-valve resuscitation.",
+      "created_at": "2026-11-24T07:21:29.053296+00:00",
+      "acked_at": "2026-11-24T07:21:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "medical_ems",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 34,
+      "msg_id": 626824,
+      "attempt": 0,
+      "user_id": 17043,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 7,
+      "people": 12,
+      "needs": 3,
+      "gps_lat": 33.781,
+      "gps_lon": -84.408,
+      "gps_accuracy": 9,
+      "location": "Industrial Area Fertilizer Plant",
+      "message": "Anhydrous ammonia tank pressure vessel ruptured. Dense toxic cloud drifting south toward residential blocks.",
+      "created_at": "2026-11-24T06:38:29.053296+00:00",
+      "acked_at": "2026-11-24T06:38:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "fire_rescue",
+        "law_enforcement",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 35,
+      "msg_id": 194831,
+      "attempt": 0,
+      "user_id": 12630,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 4,
+      "people": 5,
+      "needs": 6,
+      "gps_lat": 33.766,
+      "gps_lon": -84.398,
+      "gps_accuracy": 10,
+      "location": "Riverside Footbridge Crossing",
+      "message": "Pedestrian suspension bridge snapped under flood currents. 5 victims swept downstream, 2 clinging to concrete pier.",
+      "created_at": "2026-11-24T07:49:29.053296+00:00",
+      "acked_at": "2026-11-24T07:49:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "coast_guard",
+        "technical_sar",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 36,
+      "msg_id": 853415,
+      "attempt": 0,
+      "user_id": 13547,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 5,
+      "people": 7,
+      "needs": 7,
+      "gps_lat": 33.775,
+      "gps_lon": -84.392,
+      "gps_accuracy": 5,
+      "location": "City School Auditorium East",
+      "message": "Auditorium roof truss collapsed during cyclone gusts. Stage area crushed, 7 students trapped under timber and tin sheets.",
+      "created_at": "2026-11-24T06:51:29.053296+00:00",
+      "acked_at": "2026-11-24T06:51:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 37,
+      "msg_id": 314255,
+      "attempt": 0,
+      "user_id": 11170,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 1,
+      "people": 6,
+      "needs": 5,
+      "gps_lat": 33.7825,
+      "gps_lon": -84.3995,
+      "gps_accuracy": 7,
+      "location": "Expressway Flyover Kilometer 14",
+      "message": "6-vehicle chain pileup in zero-visibility storm. Fuel tank leaking on roadway, 4 victims with spinal trauma and fractures.",
+      "created_at": "2026-11-24T07:32:29.053296+00:00",
+      "acked_at": "2026-11-24T07:32:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 38,
+      "msg_id": 441119,
+      "attempt": 0,
+      "user_id": 17507,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 5,
+      "people": 4,
+      "needs": 6,
+      "gps_lat": 33.7742,
+      "gps_lon": -84.4065,
+      "gps_accuracy": 9,
+      "location": "Skyline Heights Construction Site",
+      "message": "Tower crane boom buckled in 75mph wind gusts, crushed top two floors of adjacent residential apartment.",
+      "created_at": "2026-11-24T06:49:29.053296+00:00",
+      "acked_at": "2026-11-24T06:49:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 39,
+      "msg_id": 873649,
+      "attempt": 0,
+      "user_id": 13926,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 6,
+      "people": 0,
+      "needs": 2,
+      "gps_lat": 33.7695,
+      "gps_lon": -84.3965,
+      "gps_accuracy": 10,
+      "location": "Market Road Submerged Intersection",
+      "message": "11kV high-voltage electrical line snapped into knee-deep floodwater. Live sparks, area cordoned to prevent electrocution.",
+      "created_at": "2026-11-24T07:02:29.053296+00:00",
+      "acked_at": "2026-11-24T07:02:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "law_enforcement",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 40,
+      "msg_id": 490348,
+      "attempt": 0,
+      "user_id": 9159,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 4,
+      "people": 40,
+      "needs": 6,
+      "gps_lat": 33.784,
+      "gps_lon": -84.402,
+      "gps_accuracy": 6,
+      "location": "Valley Pass Highway Culvert",
+      "message": "Debris landslide buried roadway. Two intercity passenger buses trapped between mudslides with rising runoff water.",
+      "created_at": "2026-11-24T06:54:29.053296+00:00",
+      "acked_at": "2026-11-24T06:54:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 41,
+      "msg_id": 795857,
+      "attempt": 0,
+      "user_id": 17500,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 1,
+      "people": 18,
+      "needs": 25,
+      "gps_lat": 33.7728,
+      "gps_lon": -84.4012,
+      "gps_accuracy": 9,
+      "location": "Relief Camp Dining Shelter B",
+      "message": "Acute mass food/water-borne poisoning in camp. 18 individuals vomiting with severe dehydration and hypovolemic shock.",
+      "created_at": "2026-11-24T07:06:29.053296+00:00",
+      "acked_at": "2026-11-24T07:06:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 42,
+      "msg_id": 252086,
+      "attempt": 0,
+      "user_id": 13702,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 8,
+      "people": 24,
+      "needs": 96,
+      "gps_lat": 33.768,
+      "gps_lon": -84.3885,
+      "gps_accuracy": 9,
+      "location": "Shanti Niketan Elder Care Haven",
+      "message": "Heating plant failure amid sub-zero temperatures. 24 elderly residents vulnerable to hypothermia; thermal blankets needed.",
+      "created_at": "2026-11-24T06:49:29.053296+00:00",
+      "acked_at": "2026-11-24T06:49:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "humanitarian_care",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 43,
+      "msg_id": 442891,
+      "attempt": 0,
+      "user_id": 11783,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 3,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7792,
+      "gps_lon": -84.394,
+      "gps_accuracy": 10,
+      "location": "District Electric Substation 9",
+      "message": "Transformer fire contained by automatic halon, but neighborhood grid dead. Telecommunications tower running on reserve battery.",
+      "created_at": "2026-11-24T06:35:29.053296+00:00",
+      "acked_at": "2026-11-24T06:35:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "fire_rescue",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 44,
+      "msg_id": 340217,
+      "attempt": 0,
+      "user_id": 18506,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 4,
+      "people": 0,
+      "needs": 16,
+      "gps_lat": 33.785,
+      "gps_lon": -84.391,
+      "gps_accuracy": 10,
+      "location": "City Water Treatment Station",
+      "message": "Clarifier tank contaminated by flood runoff. Potable distribution halted; request municipal clean water tanker dispatch.",
+      "created_at": "2026-11-24T07:56:29.053296+00:00",
+      "acked_at": "2026-11-24T07:56:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 45,
+      "msg_id": 345151,
+      "attempt": 0,
+      "user_id": 15642,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 4,
+      "people": 10,
+      "needs": 32,
+      "gps_lat": 33.765,
+      "gps_lon": -84.404,
+      "gps_accuracy": 3,
+      "location": "Old Harbor Fish Market Promenade",
+      "message": "Tidal storm surge overflowed seawall. 2 feet saltwater in fish stalls, merchants evacuating refrigeration stocks.",
+      "created_at": "2026-11-24T07:24:29.053296+00:00",
+      "acked_at": "2026-11-24T07:24:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "coast_guard",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 46,
+      "msg_id": 396962,
+      "attempt": 0,
+      "user_id": 18350,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 6,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7715,
+      "gps_lon": -84.3978,
+      "gps_accuracy": 3,
+      "location": "Central Relief Distribution Depot",
+      "message": "Large crowd surge at ration distribution gates. Minor crushing at front barrier; request additional police crowd marshals.",
+      "created_at": "2026-11-24T07:56:29.053296+00:00",
+      "acked_at": "2026-11-24T07:56:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 47,
+      "msg_id": 592795,
+      "attempt": 0,
+      "user_id": 16890,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.777,
+      "gps_lon": -84.4075,
+      "gps_accuracy": 6,
+      "location": "Greenwood Secondary Lane 3",
+      "message": "Large uprooted banyan branch blocking driveway access. No power lines involved, no injuries, traffic diversion active.",
+      "created_at": "2026-11-24T06:50:29.053296+00:00",
+      "acked_at": "2026-11-24T06:50:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 48,
+      "msg_id": 281876,
+      "attempt": 0,
+      "user_id": 19498,
+      "origin": 1,
+      "path": [
+        1,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 32,
+      "gps_lat": 33.7802,
+      "gps_lon": -84.386,
+      "gps_accuracy": 6,
+      "location": "Community Veterinary Shelter",
+      "message": "Livestock perimeter fence damaged by wind gusts. 15 farm animals temporarily corralled; repair mesh wire requested.",
+      "created_at": "2026-11-24T07:58:29.053296+00:00",
+      "acked_at": "2026-11-24T07:58:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 49,
+      "msg_id": 221138,
+      "attempt": 0,
+      "user_id": 15950,
+      "origin": 2,
+      "path": [
+        2,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7735,
+      "gps_lon": -84.3935,
+      "gps_accuracy": 5,
+      "location": "Central Plaza Telecommunications Tent",
+      "message": "Solar battery banks fully drained for public phone charging station. 80 evacuees queuing to send safe-status SMS to relatives.",
+      "created_at": "2026-11-24T06:42:29.053296+00:00",
+      "acked_at": "2026-11-24T06:42:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 50,
+      "msg_id": 486651,
+      "attempt": 0,
+      "user_id": 17661,
+      "origin": 3,
+      "path": [
+        3,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 32,
+      "gps_lat": 33.7705,
+      "gps_lon": -84.391,
+      "gps_accuracy": 8,
+      "location": "City Heritage Archives Library",
+      "message": "Roof tiles dislodged over rare manuscript collection. Heavy rain approaching; requesting 4 heavy-duty waterproof tarpaulins.",
+      "created_at": "2026-11-24T06:48:29.053296+00:00",
+      "acked_at": "2026-11-24T06:48:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 51,
+      "msg_id": 401995,
+      "attempt": 0,
+      "user_id": 18847,
+      "origin": 4,
+      "path": [
+        4,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7758,
+      "gps_lon": -84.399,
+      "gps_accuracy": 10,
+      "location": "Disaster Response Logistics Staging Post",
+      "message": "Volunteer sign-in point running low on high-visibility safety vests, N95 masks, and rechargeable headlamps.",
+      "created_at": "2026-11-24T06:55:29.053296+00:00",
+      "acked_at": "2026-11-24T06:55:29.053296+00:00",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": null,
+      "ai_summary": null,
+      "ai_responders": [
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 52,
+      "msg_id": 910001,
+      "attempt": 0,
+      "user_id": 6949,
+      "origin": 45,
+      "path": [
+        45,
+        9
+      ],
+      "category": 3,
+      "people": 16,
+      "needs": 7,
+      "gps_lat": 33.7785,
+      "gps_lon": -84.3995,
+      "gps_accuracy": 5,
+      "location": "Port Refinery Fuel Storage Tank 4",
+      "message": "Massive hydrocarbon tank fire following lightning strike. Thermal radiation threatening Tank 5. 16 workers unaccounted for, black smoke engulfing access road.",
+      "created_at": "2026-11-24T07:04:07.694986",
+      "acked_at": "2026-11-24T07:04:09.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 3,
+      "ai_summary": "P1 CRITICAL: Major petrochemical fuel tank fire with severe explosion risk. Immediate multi-agency suppression, foaming units, and mass casualty evacuation required.",
+      "ai_responders": [
+        "fire_rescue",
+        "hazmat_specialist",
+        "medical_ems",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 53,
+      "msg_id": 910002,
+      "attempt": 0,
+      "user_id": 8949,
+      "origin": 39,
+      "path": [
+        39,
+        9
+      ],
+      "category": 2,
+      "people": 34,
+      "needs": 5,
+      "gps_lat": 33.7682,
+      "gps_lon": -84.3884,
+      "gps_accuracy": 8,
+      "location": "Regional Commuter Rail Junction 12",
+      "message": "Head-on collision between commuter train and freight cars. 2 passenger cars telescoped, heavy smoke in cars, dozens trapped under mangled steel.",
+      "created_at": "2026-11-24T03:43:07.694986",
+      "acked_at": "2026-11-24T03:43:14.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 2,
+      "ai_summary": "P1 CRITICAL: Train collision with mass entrapment in passenger cars. Heavy hydraulic extrication, triage units, and search-and-rescue teams needed urgently.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 54,
+      "msg_id": 910003,
+      "attempt": 0,
+      "user_id": 7339,
+      "origin": 11,
+      "path": [
+        11,
+        9
+      ],
+      "category": 7,
+      "people": 22,
+      "needs": 3,
+      "gps_lat": 33.7749,
+      "gps_lon": -84.3962,
+      "gps_accuracy": 6,
+      "location": "Bio-Chemical Research Labs Complex B",
+      "message": "Cylinder manifold burst leaking toxic chlorine gas into central ventilation. 22 technicians incapacitated on 3rd floor, gas plume venting toward nearby residential blocks.",
+      "created_at": "2026-11-24T06:18:07.694986",
+      "acked_at": "2026-11-24T06:18:18.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 7,
+      "ai_summary": "P1 CRITICAL: Toxic chlorine gas leak venting into residential sector. Level-A hazmat intervention, downwind evacuation, and respiratory decontamination required.",
+      "ai_responders": [
+        "hazmat_specialist",
+        "fire_rescue",
+        "medical_ems",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 55,
+      "msg_id": 910004,
+      "attempt": 0,
+      "user_id": 17661,
+      "origin": 17,
+      "path": [
+        17,
+        9
+      ],
+      "category": 5,
+      "people": 12,
+      "needs": 7,
+      "gps_lat": 33.7712,
+      "gps_lon": -84.3929,
+      "gps_accuracy": 7,
+      "location": "Downtown Multi-Level Parking Garage B2",
+      "message": "Structural collapse of 2 underground levels following foundation shear failure. 9 vehicles crushed under concrete slabs, live natural gas main ruptured.",
+      "created_at": "2026-11-24T07:00:07.694986",
+      "acked_at": "2026-11-24T07:00:29.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 5,
+      "ai_summary": "P1 CRITICAL: Multi-level structural pancaking with gas leak. Acoustic listening devices, canine SAR teams, and gas utility isolation required.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 56,
+      "msg_id": 910005,
+      "attempt": 0,
+      "user_id": 6393,
+      "origin": 17,
+      "path": [
+        17,
+        9
+      ],
+      "category": 1,
+      "people": 19,
+      "needs": 1,
+      "gps_lat": 33.7658,
+      "gps_lon": -84.4011,
+      "gps_accuracy": 5,
+      "location": "Steel Rolling Foundry Blast Furnace 3",
+      "message": "Molten slag explosion sprayed molten metal across floor. 19 workers with extensive full-thickness burns and severe airway inhalation trauma. Triage required.",
+      "created_at": "2026-11-24T04:08:07.694986",
+      "acked_at": "2026-11-24T04:08:15.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 1,
+      "ai_summary": "P1 CRITICAL: Mass casualty burn disaster at steel foundry. Air medical transport, regional burn center trauma activation, and urgent fluid resuscitation units needed.",
+      "ai_responders": [
+        "medical_ems",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 57,
+      "msg_id": 910006,
+      "attempt": 0,
+      "user_id": 17043,
+      "origin": 10,
+      "path": [
+        10,
+        9
+      ],
+      "category": 4,
+      "people": 14,
+      "needs": 7,
+      "gps_lat": 33.7761,
+      "gps_lon": -84.3862,
+      "gps_accuracy": 9,
+      "location": "Riverside Mobile Home Community Sector 1",
+      "message": "Levee wall collapsed under torrential runoff. 4-meter flood wave swept 8 homes off foundations. 14 residents trapped on rooftops, current rising rapidly.",
+      "created_at": "2026-11-24T05:38:07.694986",
+      "acked_at": "2026-11-24T05:38:15.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 4,
+      "ai_summary": "P1 CRITICAL: Levee breach and rapid inundation of residential park. Swiftwater rescue boats, helicopter hoisting, and emergency flotation deployment needed.",
+      "ai_responders": [
+        "coast_guard",
+        "technical_sar",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 58,
+      "msg_id": 910007,
+      "attempt": 0,
+      "user_id": 17661,
+      "origin": 47,
+      "path": [
+        47,
+        9
+      ],
+      "category": 2,
+      "people": 28,
+      "needs": 5,
+      "gps_lat": 33.7735,
+      "gps_lon": -84.398,
+      "gps_accuracy": 4,
+      "location": "Westfield Shopping Mall Escalator Atrium",
+      "message": "Glass atrium dome collapsed onto packed central food court. Heavy steel framing pinning multiple shoppers, severe bleeding, secondary fire in kiosk.",
+      "created_at": "2026-11-24T07:56:07.694986",
+      "acked_at": "2026-11-24T07:56:21.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 1,
+      "ai_priority": 1,
+      "ai_category": 2,
+      "ai_summary": "P1 CRITICAL: Glass atrium structural failure over public food court. Heavy rigging, mass trauma response, and emergency triage station setup required.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 59,
+      "msg_id": 910008,
+      "attempt": 0,
+      "user_id": 6231,
+      "origin": 11,
+      "path": [
+        11,
+        9
+      ],
+      "category": 2,
+      "people": 8,
+      "needs": 5,
+      "gps_lat": 33.772,
+      "gps_lon": -84.3905,
+      "gps_accuracy": 6,
+      "location": "Skyline Corporate Tower Car 7 (Floor 24)",
+      "message": "Express elevator counterweight seized in shaft. Elevator cab suspended by safety governor between floors 23 and 24. 8 occupants trapped, power failure in cab.",
+      "created_at": "2026-11-24T07:24:07.694986",
+      "acked_at": "2026-11-24T07:24:28.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 2,
+      "ai_summary": "P2 HIGH: High-rise elevator car entrapment with power outage. High-angle technical rescue team required for shaft descent and occupant transfer.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 60,
+      "msg_id": 910009,
+      "attempt": 0,
+      "user_id": 6949,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 1,
+      "people": 15,
+      "needs": 1,
+      "gps_lat": 33.7675,
+      "gps_lon": -84.395,
+      "gps_accuracy": 8,
+      "location": "Interstate 85 South Exit Ramp 42",
+      "message": "Charter tour bus skidded on diesel slick and rolled onto side barrier. 15 passengers injured with head concussions, limb fractures, and lacerations.",
+      "created_at": "2026-11-24T07:09:07.694986",
+      "acked_at": "2026-11-24T07:09:15.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 1,
+      "ai_summary": "P2 HIGH: Rollover bus collision on interstate exit. Multiple BLS and ALS ambulances requested, highway lane closure for safe responder ingress.",
+      "ai_responders": [
+        "medical_ems",
+        "law_enforcement",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 61,
+      "msg_id": 910010,
+      "attempt": 0,
+      "user_id": 13702,
+      "origin": 10,
+      "path": [
+        10,
+        9
+      ],
+      "category": 7,
+      "people": 4,
+      "needs": 3,
+      "gps_lat": 33.7798,
+      "gps_lon": -84.4035,
+      "gps_accuracy": 7,
+      "location": "Highway Freight Terminal Dock 9",
+      "message": "Forklift punctured intermediate bulk container of 98% sulfuric acid. 300 gallons pooling on loading ramp, acid reacting with organic pallets generating fumes.",
+      "created_at": "2026-11-24T05:55:07.694986",
+      "acked_at": "2026-11-24T05:55:37.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 7,
+      "ai_summary": "P2 HIGH: Sulfuric acid spill on warehouse loading dock. Hazmat containment berms, soda ash neutralizer, and eye wash decontamination required.",
+      "ai_responders": [
+        "hazmat_specialist",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 62,
+      "msg_id": 910011,
+      "attempt": 0,
+      "user_id": 7084,
+      "origin": 47,
+      "path": [
+        47,
+        9
+      ],
+      "category": 3,
+      "people": 6,
+      "needs": 3,
+      "gps_lat": 33.7825,
+      "gps_lon": -84.393,
+      "gps_accuracy": 6,
+      "location": "Oakridge Lumber & Milling Yard",
+      "message": "Dry sawdust silo ignited by static discharge. 3-alarm fire spreading to adjacent timber stockpiles and dry kiln units. Strong wind spreading embers toward school.",
+      "created_at": "2026-11-24T06:19:07.694986",
+      "acked_at": "2026-11-24T06:19:10.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 3,
+      "ai_summary": "P2 HIGH: Fast-spreading industrial timber mill fire. High-volume master streams, ember patrols, and precautionary evacuation of downwind school.",
+      "ai_responders": [
+        "fire_rescue",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 63,
+      "msg_id": 910012,
+      "attempt": 0,
+      "user_id": 3028,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 4,
+      "people": 5,
+      "needs": 5,
+      "gps_lat": 33.7705,
+      "gps_lon": -84.387,
+      "gps_accuracy": 5,
+      "location": "Peachtree Creek Underpass Crossing",
+      "message": "Underpass submerged under 7 feet of storm runoff. Delivery van and sedan stalled; 5 occupants climbed onto roofs as water reaches windshields.",
+      "created_at": "2026-11-24T04:26:07.694986",
+      "acked_at": "2026-11-24T04:26:17.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 4,
+      "ai_summary": "P2 HIGH: Vehicles submerged in underpass flash flood. Swiftwater rescue unit and motorized Zodiac craft needed to extract trapped drivers.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue",
+        "medical_ems"
+      ]
+    },
+    {
+      "id": 64,
+      "msg_id": 910013,
+      "attempt": 0,
+      "user_id": 5729,
+      "origin": 45,
+      "path": [
+        45,
+        9
+      ],
+      "category": 6,
+      "people": 10,
+      "needs": 2,
+      "gps_lat": 33.784,
+      "gps_lon": -84.3975,
+      "gps_accuracy": 5,
+      "location": "Substation Central Power Switching Yard",
+      "message": "Armed trespassers breached security fence and threw thermite incendiaries onto high-voltage transformer banks. Active fires on two 230kV switchgears.",
+      "created_at": "2026-11-24T07:05:07.694986",
+      "acked_at": "2026-11-24T07:05:32.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 6,
+      "ai_summary": "P2 HIGH: Sabotage attack on electrical substation. Law enforcement tactical containment and utility grid fire suppression response required.",
+      "ai_responders": [
+        "law_enforcement",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 65,
+      "msg_id": 910014,
+      "attempt": 0,
+      "user_id": 7680,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 5,
+      "people": 7,
+      "needs": 5,
+      "gps_lat": 33.7752,
+      "gps_lon": -84.391,
+      "gps_accuracy": 6,
+      "location": "Historic Grand Theater Stage Proscenium",
+      "message": "Main proscenium arch masonry cracked and sagged 18 inches during earthquake tremor. 7 stage crew evacuated but ceiling plaster falling into orchestra pit.",
+      "created_at": "2026-11-24T06:08:07.694986",
+      "acked_at": "2026-11-24T06:08:23.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 2,
+      "ai_priority": 2,
+      "ai_category": 5,
+      "ai_summary": "P2 HIGH: Structural failure of historic theater masonry arch. Structural engineers and shoring teams needed to stabilize load-bearing walls.",
+      "ai_responders": [
+        "technical_sar",
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 66,
+      "msg_id": 910015,
+      "attempt": 0,
+      "user_id": 15642,
+      "origin": 17,
+      "path": [
+        17,
+        9
+      ],
+      "category": 4,
+      "people": 9,
+      "needs": 4,
+      "gps_lat": 33.777,
+      "gps_lon": -84.3855,
+      "gps_accuracy": 10,
+      "location": "Fisherman Wharf Fish Cold Storage Complex",
+      "message": "High king-tide combined with storm surge breached sea dock wall. 2 feet of water in processing warehouse; ammonia refrigeration coolant line threatened.",
+      "created_at": "2026-11-24T02:52:07.694986",
+      "acked_at": "2026-11-24T02:52:35.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 4,
+      "ai_summary": "P3 MEDIUM: Tidal flooding of commercial cold storage facility. High-capacity dewatering trash pumps and electrical isolation required.",
+      "ai_responders": [
+        "coast_guard",
+        "technical_sar"
+      ]
+    },
+    {
+      "id": 67,
+      "msg_id": 910016,
+      "attempt": 0,
+      "user_id": 3028,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 8,
+      "people": 2,
+      "needs": 4,
+      "gps_lat": 33.781,
+      "gps_lon": -84.402,
+      "gps_accuracy": 12,
+      "location": "Apex Communications Cellular Node Tower 14",
+      "message": "Primary generator ran dry; battery backup at 15%. Regional cellular coverage for 15,000 residents will drop in 45 minutes unless emergency diesel supplied.",
+      "created_at": "2026-11-24T04:10:07.694986",
+      "acked_at": "2026-11-24T04:10:18.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 8,
+      "ai_summary": "P3 MEDIUM: Imminent emergency communications tower blackout. Urgent diesel fuel resupply tanker and electrical technician dispatch required.",
+      "ai_responders": [
+        "technical_sar",
+        "telecom_support"
+      ]
+    },
+    {
+      "id": 68,
+      "msg_id": 910017,
+      "attempt": 0,
+      "user_id": 9159,
+      "origin": 47,
+      "path": [
+        47,
+        9
+      ],
+      "category": 1,
+      "people": 11,
+      "needs": 1,
+      "gps_lat": 33.769,
+      "gps_lon": -84.394,
+      "gps_accuracy": 8,
+      "location": "City Athletic Stadium South Concourse",
+      "message": "Heat stress and dehydration wave during youth athletic finals. 11 participants suffering muscle cramping, dizziness, and mild heat exhaustion. First aid requested.",
+      "created_at": "2026-11-24T02:55:07.694986",
+      "acked_at": "2026-11-24T02:55:20.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 1,
+      "ai_summary": "P3 MEDIUM: Cluster of heat exhaustion cases at athletic event. Mobile cooling tent, electrolyte rehydration supplies, and paramedic assessment needed.",
+      "ai_responders": [
+        "medical_ems",
+        "humanitarian_care"
+      ]
+    },
+    {
+      "id": 69,
+      "msg_id": 910018,
+      "attempt": 0,
+      "user_id": 13547,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 6,
+      "people": 0,
+      "needs": 2,
+      "gps_lat": 33.774,
+      "gps_lon": -84.39,
+      "gps_accuracy": 7,
+      "location": "Civic Center Plaza East Gate Barrier",
+      "message": "Protest crowd pushed down security barriers and broke glass doors of civic records office. No staff injured; police presence requested to secure perimeter.",
+      "created_at": "2026-11-24T05:07:07.694986",
+      "acked_at": "2026-11-24T05:07:37.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 6,
+      "ai_summary": "P3 MEDIUM: Public civil disturbance and perimeter damage at municipal building. Crowd management squad and temporary security fencing required.",
+      "ai_responders": [
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 70,
+      "msg_id": 910019,
+      "attempt": 0,
+      "user_id": 7680,
+      "origin": 42,
+      "path": [
+        42,
+        9
+      ],
+      "category": 3,
+      "people": 0,
+      "needs": 3,
+      "gps_lat": 33.7665,
+      "gps_lon": -84.399,
+      "gps_accuracy": 9,
+      "location": "Industrial Spur Railway Embankment",
+      "message": "Grass and brush fire ignited along 400 meters of railway bank by train brake sparks. Fire creeping toward pallet storage yard.",
+      "created_at": "2026-11-24T04:38:07.694986",
+      "acked_at": "2026-11-24T04:38:17.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 3,
+      "ai_summary": "P3 MEDIUM: Railway embankment wildland-urban interface fire. Brush trucks and fire line trenching requested before freight yard is compromised.",
+      "ai_responders": [
+        "fire_rescue"
+      ]
+    },
+    {
+      "id": 71,
+      "msg_id": 910020,
+      "attempt": 0,
+      "user_id": 17043,
+      "origin": 17,
+      "path": [
+        17,
+        9
+      ],
+      "category": 5,
+      "people": 3,
+      "needs": 5,
+      "gps_lat": 33.773,
+      "gps_lon": -84.389,
+      "gps_accuracy": 6,
+      "location": "Spring Street Pedestrian Skybridge",
+      "message": "Oversized cement mixer clipped underside of pedestrian overpass. Concrete spalling on bridge underside; walkway closed to prevent pedestrian falls.",
+      "created_at": "2026-11-24T02:54:07.694986",
+      "acked_at": "2026-11-24T02:54:18.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 3,
+      "ai_priority": 3,
+      "ai_category": 5,
+      "ai_summary": "P3 MEDIUM: Bridge vehicle strike and underside concrete fracture. Structural inspection crew and traffic diversion required.",
+      "ai_responders": [
+        "technical_sar",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 72,
+      "msg_id": 910021,
+      "attempt": 0,
+      "user_id": 19498,
+      "origin": 47,
+      "path": [
+        47,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7765,
+      "gps_lon": -84.3945,
+      "gps_accuracy": 15,
+      "location": "Northside Commercial Alley behind 4th Ave",
+      "message": "Storm blew construction drywall and plastic wrap across service alley. Trash bins overturned, blocking delivery truck access.",
+      "created_at": "2026-11-24T06:40:07.694986",
+      "acked_at": "2026-11-24T06:40:12.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": 8,
+      "ai_summary": "P4 LOW: Non-hazardous construction debris blocking service alley. Municipal sanitation and street sweepers requested.",
+      "ai_responders": [
+        "public_works"
+      ]
+    },
+    {
+      "id": 73,
+      "msg_id": 910022,
+      "attempt": 0,
+      "user_id": 6221,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 4,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.7815,
+      "gps_lon": -84.388,
+      "gps_accuracy": 14,
+      "location": "Maplewood Residential Cul-de-sac",
+      "message": "Stormwater catch basin clogged by autumn leaves. 4 inches of standing puddle on street curb; driveways accessible, no water inside homes.",
+      "created_at": "2026-11-24T03:03:07.694986",
+      "acked_at": "2026-11-24T03:03:09.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": 4,
+      "ai_summary": "P4 LOW: Street gutter drain clogged by leaves with minor puddle. Public works storm drain clearing requested.",
+      "ai_responders": [
+        "public_works"
+      ]
+    },
+    {
+      "id": 74,
+      "msg_id": 910023,
+      "attempt": 0,
+      "user_id": 18350,
+      "origin": 39,
+      "path": [
+        39,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.778,
+      "gps_lon": -84.3915,
+      "gps_accuracy": 8,
+      "location": "Highland Ave & 10th St Intersection",
+      "message": "Traffic signal controller box flashing yellow in all four directions following brief brownout. Traffic moving slowly without gridlock.",
+      "created_at": "2026-11-24T05:25:07.694986",
+      "acked_at": "2026-11-24T05:25:11.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": 8,
+      "ai_summary": "P4 LOW: Traffic signal flashing yellow. Traffic engineering technician requested to reset signal timings.",
+      "ai_responders": [
+        "public_works",
+        "law_enforcement"
+      ]
+    },
+    {
+      "id": 75,
+      "msg_id": 910024,
+      "attempt": 0,
+      "user_id": 6515,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.771,
+      "gps_lon": -84.397,
+      "gps_accuracy": 10,
+      "location": "Central Green Park Promenade",
+      "message": "Large decayed oak tree branch cracked and hanging 8 feet above pedestrian jogging path. No injuries, area taped off with caution tape.",
+      "created_at": "2026-11-24T07:59:07.694986",
+      "acked_at": "2026-11-24T07:59:18.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": 8,
+      "ai_summary": "P4 LOW: Damaged tree limb hanging over park trail. Parks arborists requested for chainsaw branch removal.",
+      "ai_responders": [
+        "public_works"
+      ]
+    },
+    {
+      "id": 76,
+      "msg_id": 910025,
+      "attempt": 0,
+      "user_id": 8472,
+      "origin": 44,
+      "path": [
+        44,
+        9
+      ],
+      "category": 8,
+      "people": 0,
+      "needs": 0,
+      "gps_lat": 33.766,
+      "gps_lon": -84.392,
+      "gps_accuracy": 12,
+      "location": "Southwest Transit Kiosk Bus Stop",
+      "message": "Solar battery bank at community USB charging station tripped offline. Commuters unable to recharge phones.",
+      "created_at": "2026-11-24T03:15:07.694986",
+      "acked_at": "2026-11-24T03:15:21.694986",
+      "status": "received",
+      "resolved": false,
+      "priority": 4,
+      "ai_priority": 4,
+      "ai_category": 8,
+      "ai_summary": "P4 LOW: Community solar charging kiosk breaker tripped. Municipal maintenance check requested.",
+      "ai_responders": [
+        "public_works"
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": 10,
+      "role": 1,
+      "status": "offline",
+      "clients": 2,
+      "path": [
+        10,
+        9
+      ],
+      "uptime_s": 8759,
+      "tx": 81,
+      "rx": 53,
+      "battery": 39,
+      "neighbors": [
+        {
+          "id": 2,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 11,
+      "role": 2,
+      "status": "offline",
+      "clients": 5,
+      "path": [
+        11,
+        9
+      ],
+      "uptime_s": 222,
+      "tx": 8,
+      "rx": 63,
+      "battery": 47,
+      "neighbors": [
+        {
+          "id": 2,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 17,
+      "role": 2,
+      "status": "offline",
+      "clients": 3,
+      "path": [
+        17,
+        9
+      ],
+      "uptime_s": 8680,
+      "tx": 62,
+      "rx": 90,
+      "battery": 37,
+      "neighbors": [
+        {
+          "id": 1,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 39,
+      "role": 1,
+      "status": "offline",
+      "clients": 0,
+      "path": [
+        39,
+        9
+      ],
+      "uptime_s": 235,
+      "tx": 72,
+      "rx": 95,
+      "battery": 26,
+      "neighbors": [
+        {
+          "id": 4,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 42,
+      "role": 1,
+      "status": "offline",
+      "clients": 5,
+      "path": [
+        42,
+        9
+      ],
+      "uptime_s": 5506,
+      "tx": 11,
+      "rx": 34,
+      "battery": 28,
+      "neighbors": [
+        {
+          "id": 3,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 44,
+      "role": 2,
+      "status": "offline",
+      "clients": 1,
+      "path": [
+        44,
+        9
+      ],
+      "uptime_s": 2810,
+      "tx": 55,
+      "rx": 13,
+      "battery": 73,
+      "neighbors": [
+        {
+          "id": 4,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 45,
+      "role": 2,
+      "status": "offline",
+      "clients": 2,
+      "path": [
+        45,
+        9
+      ],
+      "uptime_s": 2958,
+      "tx": 3,
+      "rx": 37,
+      "battery": 59,
+      "neighbors": [
+        {
+          "id": 6,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "node_id": 47,
+      "role": 2,
+      "status": "offline",
+      "clients": 4,
+      "path": [
+        47,
+        9
+      ],
+      "uptime_s": 66,
+      "tx": 95,
+      "rx": 28,
+      "battery": 80,
+      "neighbors": [
+        {
+          "id": 6,
+          "rssi": -70
+        }
+      ],
+      "last_seen": "2026-11-21T17:26:02.888660"
+    }
+  ],
+  "messages": [
+    {
+      "id": 1,
+      "msg_id": null,
+      "direction": "uplink",
+      "user_id": 3028,
+      "reply_to": 0,
+      "target_node": 7,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 0",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 2,
+      "msg_id": null,
+      "direction": "uplink",
+      "user_id": 4577,
+      "reply_to": 0,
+      "target_node": 8,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 1",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 3,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 4342,
+      "reply_to": 0,
+      "target_node": 4,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 2",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 4,
+      "msg_id": null,
+      "direction": "uplink",
+      "user_id": 3387,
+      "reply_to": 0,
+      "target_node": 7,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 3",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 5,
+      "msg_id": null,
+      "direction": "uplink",
+      "user_id": 1034,
+      "reply_to": 0,
+      "target_node": 5,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 4",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 6,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 3387,
+      "reply_to": 0,
+      "target_node": 1,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 5",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 7,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 4342,
+      "reply_to": 0,
+      "target_node": 8,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 6",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 8,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 5729,
+      "reply_to": 0,
+      "target_node": 6,
+      "path": [
+        1,
+        9
+      ],
+      "sender": "Responder",
+      "text": "Message 7",
+      "status": "pending",
+      "created_at": "2026-11-21T17:26:02.888660"
+    },
+    {
+      "id": 9,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 65001,
+      "reply_to": 3416401277,
+      "target_node": 10,
+      "path": null,
+      "sender": "Responder Center",
+      "text": "SOS #3416401277 activated from Responder Center.",
+      "status": "pending",
+      "created_at": "2026-11-24T06:35:34.834559"
+    },
+    {
+      "id": 10,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 65001,
+      "reply_to": 841136622,
+      "target_node": 10,
+      "path": null,
+      "sender": "Responder Center",
+      "text": "SOS #841136622 activated from Responder Center.",
+      "status": "pending",
+      "created_at": "2026-11-24T06:35:47.900614"
+    },
+    {
+      "id": 11,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 65001,
+      "reply_to": 2530771175,
+      "target_node": 10,
+      "path": null,
+      "sender": "Responder Center",
+      "text": "SOS #2530771175 activated from Responder Center.",
+      "status": "pending",
+      "created_at": "2026-11-24T07:32:53.493426"
+    },
+    {
+      "id": 12,
+      "msg_id": null,
+      "direction": "downlink",
+      "user_id": 65001,
+      "reply_to": 2530771175,
+      "target_node": 10,
+      "path": null,
+      "sender": "Portal",
+      "text": "Dispatch #001 sent for your other report. Help is on the way.",
+      "status": "pending",
+      "created_at": "2026-11-24T07:34:29.028547"
+    }
+  ]
 }

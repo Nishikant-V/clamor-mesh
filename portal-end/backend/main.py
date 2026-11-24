@@ -169,6 +169,23 @@ async def lifespan(app: FastAPI):
     # Apply compatibility updates
     _ensure_report_columns()
 
+    # Auto-seed initial incidents if database is empty (e.g. Render fresh container)
+    try:
+        from database import SessionLocal
+        from models.report import Report
+        from scripts.seed_db import seed, load_json
+        from pathlib import Path
+
+        with SessionLocal() as _db:
+            if _db.query(Report).count() == 0:
+                seed_file = Path(__file__).resolve().parent / "data" / "seed_data.json"
+                if seed_file.exists():
+                    logger.info("Database empty on startup. Auto-seeding default incidents...")
+                    seed(load_json(seed_file), mode="merge")
+                    logger.info("Auto-seeding complete.")
+    except Exception as e:
+        logger.warning(f"Startup auto-seed skipped or failed: {e}")
+
     # Baseline clustering for existing reports
     from ai.cluster import enqueue_baseline
 

@@ -75,9 +75,10 @@ function generateMsgId(): number {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const buf = new Uint32Array(1)
     crypto.getRandomValues(buf)
-    return buf[0] === 0 ? 1 : buf[0]
+    const val = (buf[0] & 0x7fffffff)
+    return val === 0 ? 1 : val
   }
-  return Math.floor(Math.random() * 4294967294) + 1
+  return Math.floor(Math.random() * 2147483640) + 1
 }
 
 export function createReport(body: CreateReportInput = {}): Promise<ApiReport> {
