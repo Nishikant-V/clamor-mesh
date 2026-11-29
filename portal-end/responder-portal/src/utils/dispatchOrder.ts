@@ -362,7 +362,7 @@ export function renderDispatchPdf(orderNumber: number, incidents: Incident[]): U
     return name
   }
 
-  function useEmoji(emoji: string, background: string): string | null {
+  function getEmoji(emoji: string, background: string): string | null {
     const name = emojiName(emoji, background)
     if (name) page.images.add(name)
     return name
@@ -460,7 +460,7 @@ export function renderDispatchPdf(orderNumber: number, incidents: Incident[]): U
     fillRect(x, factBottom, factWidth, factHeight, [0.95, 0.98, 0.96])
     strokeRect(x, factBottom, factWidth, factHeight, [0.72, 0.82, 0.76])
     text(x + 8, factBottom + factHeight - 16, factLabels[index], 8, true, [0.28, 0.4, 0.34])
-    const mark = useEmoji(factMarks[index], '#f2faf5')
+    const mark = getEmoji(factMarks[index], '#f2faf5')
     if (mark) imageAt(mark, x + 8, factBottom + factHeight - 40, 12)
     factValueLines[index].forEach((line, lineIndex) => {
       text(x + (mark ? 24 : 8), factBottom + factHeight - 36 - lineIndex * 12, line, 10, true, [0.08, 0.14, 0.11])
@@ -510,7 +510,7 @@ export function renderDispatchPdf(orderNumber: number, incidents: Incident[]): U
     wrapped.forEach((_, index) => {
       const lines = wrapped[index].length ? wrapped[index] : ['']
       const firstBaseline = bottom + rowHeight - 14
-      const mark = marks[index] ? useEmoji(marks[index], '#ffffff') : null
+      const mark = marks[index] ? getEmoji(marks[index], '#ffffff') : null
       if (mark) imageAt(mark, x + 4, firstBaseline - 2, 11)
       lines.forEach((line, lineIndex) => {
         text(x + (mark ? 18 : 5), firstBaseline - lineIndex * 11, line, sizes[index], index === 0, ink)
@@ -538,7 +538,7 @@ export function renderDispatchPdf(orderNumber: number, incidents: Incident[]): U
       const bottom = y - height
       fillRect(LEFT, bottom, TABLE_W, height, [0.97, 0.98, 0.97])
       strokeRect(LEFT, bottom, TABLE_W, height, rule)
-      const mark = useEmoji(stop.summary ? '💬' : '🩹', '#f7faf7')
+      const mark = getEmoji(stop.summary ? '💬' : '🩹', '#f7faf7')
       if (mark && index === 0) imageAt(mark, LEFT + 5, bottom + height - 16, 10)
       chunk.forEach((line, lineIndex) => {
         text(LEFT + 20, bottom + height - 13 - lineIndex * 10, line, 8, false, [0.25, 0.32, 0.29])

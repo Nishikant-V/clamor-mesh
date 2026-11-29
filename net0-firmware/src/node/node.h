@@ -49,3 +49,9 @@ bool nodeNextChat(uint16_t userId, uint32_t afterSeq, ChatEntry &out);
 
 // Starts the HTTP (port 80) and, if a certificate is uploaded, HTTPS (443) servers.
 void webBegin();
+
+// Hardware status & alert indicators (ESP32 DevKit V1, implemented in mesh.h).
+void ledRed(bool on);
+void ledGreen(bool on);
+void buzzerAlert();
+bool meshIsConnected();

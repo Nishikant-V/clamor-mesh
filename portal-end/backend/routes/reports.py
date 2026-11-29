@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models.report import Report
-from models.user import User
+from models.user import upsert_user
 from packets.serial_schema import priority_from_category
 from schemas.report import ReportDetail, ReportList
 
@@ -58,16 +58,6 @@ class ReportUpdate(BaseModel):
     origin: Optional[int] = None
 
 
-def _ensure_user(db: Session, user_id: int, name: str = "", phone: str = ""):
-    user = db.get(User, user_id)
-    if not user:
-        now = datetime.now(timezone.utc)
-        user = User(user_id=user_id, name=name, phone=phone, first_seen=now, last_seen=now)
-        db.add(user)
-        db.flush()
-    return user
-
-
 @router.get("", response_model=list[ReportDetail])
 def list_reports(
     user_id: Optional[int] = Query(None),
@@ -106,9 +96,8 @@ def create_report(payload: ReportCreate, db: Session = Depends(get_db)):
     existing = db.query(Report).filter(Report.msg_id == payload.msg_id).first()
     if existing:
         raise HTTPException(status_code=409, detail=f"msg_id {payload.msg_id} already exists (id={existing.id})")
-    user = _ensure_user(db, payload.user_id, payload.name, payload.phone)
-    if user.origin is None:
-        user.origin = payload.origin
+    user = upsert_user(db, payload.user_id, payload.name, payload.phone, payload.origin)
+    db.flush()
     now = datetime.now(timezone.utc)
     report = Report(
         msg_id=payload.msg_id,

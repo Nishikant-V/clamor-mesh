@@ -1,14 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from database import Base
+from database import Base, utcnow
 from packets.serial_schema import LOCATION_MAX, REPORT_MSG_MAX
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class Report(Base):

@@ -170,6 +170,9 @@ static bool wasAcked(uint32_t msgId) {
 }
 
 static void floodAck(uint32_t msgId) {
+  for (const Outgoing &o : outgoing) {
+    if (o.used && o.pkt.type == PKT_ACK && o.pkt.ref_id == msgId) return;  // burst already active
+  }
   Packet ack = newPacket(PKT_ACK);
   ack.ref_id = msgId;
   floodRepeated(ack, ACK_SENDS, ACK_RESEND_MS);
@@ -182,6 +185,7 @@ static void backendAcked(uint32_t msgId) {
     acked[ackedNext] = msgId;
     ackedNext = (ackedNext + 1) % ACKED_LEN;
   }
+  triggerAckBlink();
   floodAck(msgId);
 }
 
@@ -197,15 +201,21 @@ static void startMessage(const uint8_t *frame) {
 static void handleRx(RxItem &item) {
   Packet &p = item.pkt;
   if (!isValid(p)) return;
+  if (p.last_hop == NODE_ID) return;
   if (!isNeighbor(p.last_hop)) return;
   learnNeighbor(p.last_hop, item.mac);
-  lastMeshRx = millis();
-  if (p.type == PKT_ACK || p.type == PKT_MESSAGE) return;  // our own packets echoing back
+  lastMeshRx = millis() | 1;
+  if (p.type == PKT_ACK || p.type == PKT_MESSAGE || p.origin == NODE_ID) return;  // our own packets echoing back
   // Each retry (new attempt) is a new copy. If we already know the backend saved
   // it we re-ACK below; otherwise it goes to the backend, which dedups on msg_id.
   if (alreadySeen(p)) return;
   markSeen(p);
   printJson(p, item.rssi);
+
+  if (p.type == PKT_REPORT && !isSosAlertSeen(p.msg_id)) {
+    markSosAlertSeen(p.msg_id);
+    triggerSosAlert(false);  // visual red SOS flash once per unique msg_id
+  }
 
   // A retry of something the backend already saved: our ACK was lost, resend it now.
   if ((p.type == PKT_REPORT || p.type == PKT_USER_REPLY) && wasAcked(p.msg_id)) {
@@ -232,6 +242,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.printf("\n[boot] net0 gateway %d\n", NODE_ID);
+  initIndicators(false);
   initRadio(nullptr, true);  // modem sleep required alongside Bluetooth
   setupBluetooth();
   // Wi-Fi (ESP-NOW) and Bluetooth share one radio. By default Bluetooth gets a big
@@ -271,5 +282,6 @@ void loop() {
     Serial.printf("{\"type\":\"heartbeat\",\"msg_id\":\"00000000\",\"origin\":%d,\"hops\":0,\"rssi\":0,\"path\":[%d]}\n",
                   NODE_ID, NODE_ID);
   }
+  updateIndicators();
   delay(1);
 }

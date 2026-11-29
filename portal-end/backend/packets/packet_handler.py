@@ -1,10 +1,3 @@
-"""
-Persist decoded uplink packets into SQL models.
-
-Heartbeat -> upsert Node status
-Report    -> upsert User + insert Report (dedup msg_id) + Ack
-UserReply -> upsert User + insert Message (dedup msg_id) + Ack
-"""
 from __future__ import annotations
 
 import logging
@@ -13,11 +6,11 @@ from datetime import timedelta
 from sqlalchemy.orm import Session
 
 from ai.cluster import enqueue_baseline
-from database import SessionLocal
+from database import SessionLocal, utcnow
 from models.message import Message as MessageRow
-from models.node import Node, utcnow
+from models.node import Node
 from models.report import Report as ReportRow
-from models.user import User
+from models.user import upsert_user
 from packets.packet_codec import encode_downlink, frame_packet
 from packets.serial_schema import Ack, Heartbeat, Report, UserReply, priority_from_category
 
@@ -113,7 +106,6 @@ def mark_stale_nodes_offline() -> int:
         db.close()
 
 
-# -- handlers --
 def _handle_heartbeat(db: Session, pkt: Heartbeat) -> None:
 
     neighbors = [
@@ -173,7 +165,7 @@ def _handle_report(
 ) -> bool:
     """Persist a new report. Returns True if a new row was inserted."""
 
-    _upsert_user(
+    upsert_user(
         db,
         user_id=pkt.user_id,
         name=pkt.name,
@@ -253,7 +245,7 @@ def _handle_user_reply(
     send_downlink,
 ) -> None:
 
-    _upsert_user(
+    upsert_user(
         db,
         user_id=pkt.user_id,
         origin=pkt.origin,
@@ -304,45 +296,6 @@ def _handle_user_reply(
         user_id=pkt.user_id,
         acked_msg_id=pkt.msg_id,
     )
-
-
-def _upsert_user(
-    db: Session,
-    user_id: int,
-    name: str = "",
-    phone: str = "",
-    origin: int | None = None,
-) -> User:
-
-    user = db.get(User, user_id)
-
-    if user is None:
-
-        user = User(
-            user_id=user_id,
-            name=name,
-            phone=phone,
-            origin=origin,
-            first_seen=utcnow(),
-            last_seen=utcnow(),
-        )
-
-        db.add(user)
-
-        return user
-
-    if name:
-        user.name = name
-
-    if phone:
-        user.phone = phone
-
-    if origin is not None:
-        user.origin = origin
-
-    user.last_seen = utcnow()
-
-    return user
 
 
 def _send_ack(

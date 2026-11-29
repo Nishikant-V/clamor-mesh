@@ -1,13 +1,9 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import JSON, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from database import Base
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+from database import Base, utcnow
 
 
 class Node(Base):

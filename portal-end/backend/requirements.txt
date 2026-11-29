@@ -1,9 +1,10 @@
 fastapi[standard]
 uvicorn
 sqlalchemy
-psycopg[binary]
+# psycopg[binary]  # only needed when DATABASE_URL points to PostgreSQL
 python-dotenv
 alembic
 bleak
 google-genai
-fpdf2
+# fpdf2  # only used by scripts/gen_docs_pdf.py; install manually if needed
+psycopg[binary]

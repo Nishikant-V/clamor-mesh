@@ -4,6 +4,7 @@
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
+#include <atomic>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include "packet.h"
@@ -36,11 +37,15 @@ static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len
   xQueueSend(rxQueue, &item, 0);  // never block inside the callback
 }
 
-// ---------- duplicate suppression (ring buffer of the last 64 copies) ----------
-// Keyed on (msg_id, attempt): a retry of a report has the same msg_id but a new
-// attempt number, so relays forward it again instead of dropping it as a duplicate.
+// ---------- duplicate suppression ----------
+// Packet flood dedup is keyed on (msg_id, attempt): a retry has the same
+// msg_id but a new attempt number, so relays forward it again instead of
+// dropping it. Heartbeats use a separate ring buffer so periodic traffic never
+// evicts in-flight SOS reports, ACKs, or responder messages.
 static uint64_t seenKeys[64];
 static uint8_t seenNext = 0;
+static uint64_t seenHbKeys[32];
+static uint8_t seenHbNext = 0;
 
 static uint64_t seenKey(const Packet &p) {
   return ((uint64_t)p.msg_id << 8) | p.attempt;
@@ -48,14 +53,44 @@ static uint64_t seenKey(const Packet &p) {
 
 static bool alreadySeen(const Packet &p) {
   uint64_t key = seenKey(p);
+  if (p.type == PKT_HEARTBEAT) {
+    for (uint64_t s : seenHbKeys)
+      if (s == key) return true;
+    return false;
+  }
   for (uint64_t s : seenKeys)
     if (s == key) return true;
   return false;
 }
 
 static void markSeen(const Packet &p) {
-  seenKeys[seenNext] = seenKey(p);
+  uint64_t key = seenKey(p);
+  if (p.type == PKT_HEARTBEAT) {
+    seenHbKeys[seenHbNext] = key;
+    seenHbNext = (seenHbNext + 1) % 32;
+    return;
+  }
+  seenKeys[seenNext] = key;
   seenNext = (seenNext + 1) % 64;
+}
+
+// SOS alert dedup is keyed on msg_id ONLY (ignoring attempt) so retries and
+// repeated floods never re-trigger local buzzer/LED alerts or duplicate entries.
+#define SOS_ALERT_DEDUP_LEN 32
+static uint32_t seenSosAlertIds[SOS_ALERT_DEDUP_LEN];
+static uint8_t sosAlertNext = 0;
+
+static bool isSosAlertSeen(uint32_t msgId) {
+  if (msgId == 0) return true;
+  for (uint32_t id : seenSosAlertIds)
+    if (id == msgId) return true;
+  return false;
+}
+
+static void markSosAlertSeen(uint32_t msgId) {
+  if (msgId == 0 || isSosAlertSeen(msgId)) return;
+  seenSosAlertIds[sosAlertNext] = msgId;
+  sosAlertNext = (sosAlertNext + 1) % SOS_ALERT_DEDUP_LEN;
 }
 
 static uint32_t newMsgId() {
@@ -154,12 +189,27 @@ static void learnNeighbor(uint8_t id, const uint8_t *mac) {
   }
 }
 
+static uint8_t liveNeighborCount() {
+  uint8_t alive = 0;
+  uint32_t now = millis();
+  portENTER_CRITICAL(&liveLock);
+  for (const LiveNeighbor &n : live)
+    if (n.used && (uint32_t)(now - n.lastHeard) <= NEIGHBOR_TIMEOUT_MS) alive++;
+  portEXIT_CRITICAL(&liveLock);
+  return alive;
+}
+
+bool meshIsConnected() {
+  return liveNeighborCount() > 0;
+}
+
 // ---------- packet checks ----------
 static bool isValid(Packet &p) {
   if (p.magic != NET0_MAGIC || p.version != NET0_VERSION) return false;
   if (p.msg_id == 0 || p.path_len > MAX_PATH) return false;
   if (p.type < PKT_REPORT || p.type > PKT_MESSAGE) return false;
-  p.location[LOCATION_LEN - 1] = '\0';  // never trust strings off the air
+  p.name[NAME_LEN - 1] = '\0';          // never trust strings off the air
+  p.location[LOCATION_LEN - 1] = '\0';
   p.message[MESSAGE_LEN - 1] = '\0';
   return true;
 }
@@ -267,4 +317,141 @@ static void initRadio(const char *apName, bool modemSleep = false) {
   parseNeighbors();
   Serial.printf("[boot] node %d, channel %d, neighbors \"%s\", MAC %s\n",
                 NODE_ID, WIFI_CHANNEL, NEIGHBORS, WiFi.macAddress().c_str());
+}
+
+// ---------- hardware indicators (red LED, green LED, buzzer) ----------
+// Non-blocking state machine driven from loop() so mesh & web tasks never stall.
+static bool buzzerEnabled = false;
+static bool lastMeshConnected = false;
+static std::atomic<bool> ackBlinkPending{false};
+static std::atomic<bool> sosAlertPending{false};
+static std::atomic<bool> buzzerPending{false};
+
+static uint8_t ackBlinkSteps = 0;
+static uint32_t ackBlinkNextMs = 0;
+static bool ackBlinkPhaseOn = false;
+
+static uint8_t sosBlinkSteps = 0;
+static uint32_t sosBlinkNextMs = 0;
+static bool sosBlinkPhaseOn = false;
+
+static uint8_t buzzerSteps = 0;
+static uint32_t buzzerNextMs = 0;
+static bool buzzerActive = false;
+
+static void setBuzzerOutput(bool on) {
+  if (!buzzerEnabled || PIN_BUZZER < 0) return;
+#ifdef BUZZER_PASSIVE
+  if (on) tone(PIN_BUZZER, BUZZER_FREQ_HZ);
+  else noTone(PIN_BUZZER);
+#else
+  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+#endif
+}
+
+void ledRed(bool on) {
+  if (PIN_LED_RED >= 0) digitalWrite(PIN_LED_RED, on ? HIGH : LOW);
+}
+
+void ledGreen(bool on) {
+  if (PIN_LED_GREEN >= 0) digitalWrite(PIN_LED_GREEN, on ? HIGH : LOW);
+}
+
+void buzzerAlert() {
+  if (buzzerEnabled && PIN_BUZZER >= 0) buzzerPending.store(true);
+}
+
+static void triggerAckBlink() {
+  ackBlinkPending.store(true);
+}
+
+static void triggerSosAlert(bool withBuzzer = true) {
+  sosAlertPending.store(true);
+  if (withBuzzer) buzzerAlert();
+}
+
+static void initIndicators(bool enableBuzzer = true) {
+  buzzerEnabled = enableBuzzer;
+  lastMeshConnected = false;
+  if (PIN_LED_RED >= 0) {
+    pinMode(PIN_LED_RED, OUTPUT);
+    ledRed(true);   // boot state: no mesh neighbors heard yet
+  }
+  if (PIN_LED_GREEN >= 0) {
+    pinMode(PIN_LED_GREEN, OUTPUT);
+    ledGreen(false);
+  }
+  if (buzzerEnabled && PIN_BUZZER >= 0) {
+    pinMode(PIN_BUZZER, OUTPUT);
+    setBuzzerOutput(false);
+  }
+}
+
+static void updateIndicators() {
+  uint32_t now = millis();
+
+  if (ackBlinkPending.exchange(false)) {
+    ackBlinkSteps = 5;  // OFF -> ON -> OFF -> ON (90 ms each) -> resume steady state
+    ackBlinkPhaseOn = false;
+    ackBlinkNextMs = now;
+  }
+
+  if (sosAlertPending.exchange(false)) {
+    sosBlinkSteps = 7;  // 3 red SOS flashes (ON/OFF 100 ms each) -> resume steady state
+    sosBlinkPhaseOn = true;
+    sosBlinkNextMs = now;
+  }
+
+  if (buzzerPending.exchange(false)) {
+    buzzerSteps = 5;    // 3 beeps: 120 ms ON, 90 ms OFF
+    buzzerActive = true;
+    buzzerNextMs = now + 120;
+    setBuzzerOutput(true);
+  }
+
+  if (buzzerSteps > 0 && (int32_t)(now - buzzerNextMs) >= 0) {
+    buzzerSteps--;
+    if (buzzerSteps == 0) {
+      buzzerActive = false;
+      setBuzzerOutput(false);
+    } else {
+      buzzerActive = !buzzerActive;
+      setBuzzerOutput(buzzerActive);
+      buzzerNextMs = now + (buzzerActive ? 120 : 90);
+    }
+  }
+
+  bool connected = meshIsConnected();
+  if (connected != lastMeshConnected) {
+    lastMeshConnected = connected;
+    Serial.printf("[mesh] %s (%u live neighbor%s)\n",
+                  connected ? "connected" : "disconnected",
+                  liveNeighborCount(), liveNeighborCount() == 1 ? "" : "s");
+  }
+
+  if (ackBlinkSteps > 0) {
+    if ((int32_t)(now - ackBlinkNextMs) >= 0) {
+      ackBlinkSteps--;
+      if (ackBlinkSteps > 0) {
+        ledGreen(ackBlinkPhaseOn);
+        ackBlinkPhaseOn = !ackBlinkPhaseOn;
+        ackBlinkNextMs = now + 90;
+      }
+    }
+  } else {
+    ledGreen(connected);
+  }
+
+  if (sosBlinkSteps > 0) {
+    if ((int32_t)(now - sosBlinkNextMs) >= 0) {
+      sosBlinkSteps--;
+      if (sosBlinkSteps > 0) {
+        ledRed(sosBlinkPhaseOn);
+        sosBlinkPhaseOn = !sosBlinkPhaseOn;
+        sosBlinkNextMs = now + 100;
+      }
+    }
+  } else {
+    ledRed(!connected);
+  }
 }

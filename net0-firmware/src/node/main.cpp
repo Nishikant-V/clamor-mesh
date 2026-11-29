@@ -35,10 +35,12 @@ static Pending *findPending(uint32_t msgId) {
   return nullptr;
 }
 
-// Take a free (or already delivered) slot; if all are busy, reuse the oldest.
+// Take a free slot first, else a delivered slot, else reuse the oldest.
 static Pending &takeSlot() {
   for (Pending &e : pending)
-    if (!e.used || e.delivered) return e;
+    if (!e.used) return e;
+  for (Pending &e : pending)
+    if (e.delivered) return e;
   Pending &e = pending[pendingNext];
   Serial.printf("[retry] queue full, giving up on %08X\n", e.pkt.msg_id);
   pendingNext = (pendingNext + 1) % MAX_PENDING;
@@ -78,7 +80,9 @@ uint32_t nodeSendReport(const ReportInfo &r) {
 
   xSemaphoreTake(lock, portMAX_DELAY);
   uint32_t id = sendWithRetries(p).msg_id;
+  markSosAlertSeen(id);
   xSemaphoreGive(lock);
+  triggerSosAlert(true);
   return id;
 }
 
@@ -197,19 +201,39 @@ static bool handleRx(RxItem &item) {
   if (p.type == PKT_ACK) {
     Pending *e = findPending(p.ref_id);
     if (e) {
-      if (!e->delivered) Serial.printf("[ack] %08X delivered after %u attempt(s)\n", p.ref_id, e->pkt.attempt + 1);
+      if (!e->delivered) {
+        Serial.printf("[ack] %08X delivered after %u attempt(s)\n", p.ref_id, e->pkt.attempt + 1);
+        triggerAckBlink();
+      }
       e->delivered = true;
       if (ChatSlot *c = findChat(p.ref_id, true)) c->e.delivered = true;
       return false;
     }
   }
 
+  // Incoming SOS report relayed through this node: dedup local alert by msg_id
+  // (ignoring attempt) so retries keep forwarding without re-triggering buzzer/LED.
+  if (p.type == PKT_REPORT) {
+    if (!isSosAlertSeen(p.msg_id)) {
+      markSosAlertSeen(p.msg_id);
+      Serial.printf("[sos] new alert %08X from node %u (cat=%u, people=%u)\n",
+                    p.msg_id, p.origin, p.category, p.people);
+      triggerSosAlert(true);
+    } else {
+      Serial.printf("[sos] dedup alert %08X attempt=%u (already alerted)\n", p.msg_id, p.attempt);
+    }
+  }
+
   // A responder message for phones on this node: keep it for the page to show.
   // The gateway sends each message a few times; only the first copy is kept.
   if (p.type == PKT_MESSAGE && (p.target == NODE_ID || p.target == TARGET_ALL)) {
-    if (!findChat(p.msg_id, false)) {
-      addChat(p.user_id, p.msg_id, p.ref_id, false, p.location, p.message);
-      Serial.printf("[msg] %08X for user %u from \"%s\": %s\n", p.msg_id, p.user_id, p.location, p.message);
+    if (!isSosAlertSeen(p.msg_id)) {
+      markSosAlertSeen(p.msg_id);
+      if (!findChat(p.msg_id, false)) {
+        addChat(p.user_id, p.msg_id, p.ref_id, false, p.location, p.message);
+        Serial.printf("[msg] %08X for user %u from \"%s\": %s\n", p.msg_id, p.user_id, p.location, p.message);
+      }
+      triggerSosAlert(true);
     }
     if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
   }
@@ -236,6 +260,7 @@ void setup() {
   delay(200);
   Serial.printf("\n[boot] net0 node %d (access + relay)\n", NODE_ID);
   lock = xSemaphoreCreateMutex();
+  initIndicators(true);
 
   char apName[16];
   snprintf(apName, sizeof(apName), "NET0-%d", NODE_ID);
@@ -267,5 +292,6 @@ void loop() {
   }
   xSemaphoreGive(lock);
 
+  updateIndicators();
   delay(1);
 }

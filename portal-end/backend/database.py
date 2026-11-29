@@ -1,8 +1,14 @@
 
 import os
+from datetime import datetime, timezone
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+
+def utcnow() -> datetime:
+    """Single source-of-truth UTC timestamp used by all models."""
+    return datetime.now(timezone.utc)
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./portal.db")
 

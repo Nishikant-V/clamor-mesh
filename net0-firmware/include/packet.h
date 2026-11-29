@@ -27,6 +27,20 @@
 #define WIFI_CHANNEL  6       // AP and ESP-NOW must share one channel on every board
 #define HEARTBEAT_MS  10000
 
+// Hardware indicator pins — ESP32 DevKit V1 defaults (set to -1 in platformio.ini to disable)
+#ifndef PIN_LED_RED
+#define PIN_LED_RED   4       // mesh disconnected / SOS alert indicator
+#endif
+#ifndef PIN_LED_GREEN
+#define PIN_LED_GREEN 2       // onboard DevKit V1 LED + external green: mesh connected / ACK flash
+#endif
+#ifndef PIN_BUZZER
+#define PIN_BUZZER    18      // active buzzer (define -D BUZZER_PASSIVE in platformio.ini for passive piezo)
+#endif
+#ifndef BUZZER_FREQ_HZ
+#define BUZZER_FREQ_HZ 2000
+#endif
+
 // Report retries: resend until ACKed, waiting 3 s, 6 s, 12 s ... capped at 15 s.
 #define RETRY_FIRST_MS 3000
 #define RETRY_MAX_MS   15000

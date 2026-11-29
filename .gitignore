@@ -2,3 +2,7 @@
 hackgt-13-demo/
 hackgt-13-stls/
 clamor-mesh/
+
+# SQLite databases (never commit runtime data)
+*.db
+portal.db

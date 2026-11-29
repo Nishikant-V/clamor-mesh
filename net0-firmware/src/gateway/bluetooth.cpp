@@ -7,11 +7,17 @@
 
 #include <Arduino.h>
 #include <atomic>
+#if __has_include(<BLEDevice.h>)
+#define NET0_BLE_LEGACY 1
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #if defined(CONFIG_BLUEDROID_ENABLED)
 #include <BLE2902.h>
+#endif
+#else
+#define NET0_BLE_LEGACY 0
+#include <BLE.h>
 #endif
 
 // -- configuration (must match esp_manager.py) --
@@ -24,32 +30,20 @@
 #define MAX_CONNECTIONS 3
 
 static std::atomic<int> connectionCount{0};  // written by BLE task, read by loop()
+#if NET0_BLE_LEGACY
 static BLEServer *server = nullptr;
 static BLECharacteristic *characteristic = nullptr;
+#else
+static BLEServer server;
+static BLECharacteristic characteristic;
+#endif
 
-// Downlink (backend -> gateway) state, see DownlinkCallbacks below.
+// Downlink (backend -> gateway) state, see downlink write handler below.
 #define MAX_DOWNLINK_FRAME 1024
 static QueueHandle_t ackQueue;
 static QueueHandle_t messageQueue;  // items are BK_MESSAGE_LEN raw bytes
 static uint8_t rxBuf[2 + MAX_DOWNLINK_FRAME];
 static size_t rxLen = 0;
-
-class ServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer *s, esp_ble_gatts_cb_param_t *param) override {
-    connectionCount++;
-    const uint8_t *a = param->connect.remote_bda;
-    Serial.printf("[ble] device connected: %02X:%02X:%02X:%02X:%02X:%02X (%d connected)\n",
-                  a[0], a[1], a[2], a[3], a[4], a[5], connectionCount.load());
-    if (connectionCount.load() < MAX_CONNECTIONS) s->startAdvertising();  // stay visible
-  }
-
-  void onDisconnect(BLEServer *s, esp_ble_gatts_cb_param_t *param) override {
-    if (connectionCount > 0) connectionCount--;
-    rxLen = 0;  // drop any half-received downlink frame
-    Serial.printf("[ble] device disconnected (%d connected)\n", connectionCount.load());
-    s->startAdvertising();
-  }
-};
 
 // Backend -> gateway. Frames are [u16 len][payload]. One write may hold several
 // frames, and a long frame (a 440-byte message) may be split over several writes,
@@ -70,27 +64,49 @@ static void handleDownlinkFrame(const uint8_t *f, size_t len) {
   }
 }
 
+static void processDownlinkBytes(const uint8_t *d, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    if (rxLen < sizeof(rxBuf)) rxBuf[rxLen++] = d[i];
+    // Peel off every complete frame collected so far.
+    while (rxLen >= 2) {
+      size_t frameLen = rxBuf[0] | (rxBuf[1] << 8);
+      if (frameLen == 0 || frameLen > MAX_DOWNLINK_FRAME) {  // garbage: drop a byte and resync
+        memmove(rxBuf, rxBuf + 1, --rxLen);
+        continue;
+      }
+      if (rxLen < 2 + frameLen) break;  // rest of the frame is still coming
+      handleDownlinkFrame(rxBuf + 2, frameLen);
+      rxLen -= 2 + frameLen;
+      memmove(rxBuf, rxBuf + 2 + frameLen, rxLen);
+    }
+  }
+}
+
+#if NET0_BLE_LEGACY
+class ServerCallbacks : public BLEServerCallbacks {
+  void onConnect(BLEServer *s, esp_ble_gatts_cb_param_t *param) override {
+    connectionCount++;
+    const uint8_t *a = param->connect.remote_bda;
+    Serial.printf("[ble] device connected: %02X:%02X:%02X:%02X:%02X:%02X (%d connected)\n",
+                  a[0], a[1], a[2], a[3], a[4], a[5], connectionCount.load());
+    if (connectionCount.load() < MAX_CONNECTIONS) s->startAdvertising();  // stay visible
+  }
+
+  void onDisconnect(BLEServer *s, esp_ble_gatts_cb_param_t *param) override {
+    if (connectionCount > 0) connectionCount--;
+    rxLen = 0;  // drop any half-received downlink frame
+    Serial.printf("[ble] device disconnected (%d connected)\n", connectionCount.load());
+    s->startAdvertising();
+  }
+};
+
 class DownlinkCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override {
     String v = c->getValue();
-    const uint8_t *d = (const uint8_t *)v.c_str();
-    for (size_t i = 0; i < v.length(); i++) {
-      if (rxLen < sizeof(rxBuf)) rxBuf[rxLen++] = d[i];
-      // Peel off every complete frame collected so far.
-      while (rxLen >= 2) {
-        size_t len = rxBuf[0] | (rxBuf[1] << 8);
-        if (len == 0 || len > MAX_DOWNLINK_FRAME) {  // garbage: drop a byte and resync
-          memmove(rxBuf, rxBuf + 1, --rxLen);
-          continue;
-        }
-        if (rxLen < 2 + len) break;  // rest of the frame is still coming
-        handleDownlinkFrame(rxBuf + 2, len);
-        rxLen -= 2 + len;
-        memmove(rxBuf, rxBuf + 2 + len, rxLen);
-      }
-    }
+    processDownlinkBytes((const uint8_t *)v.c_str(), v.length());
   }
 };
+#endif
 
 bool nextBackendAck(uint32_t &msgId) {
   return ackQueue && xQueueReceive(ackQueue, &msgId, 0) == pdTRUE;
@@ -159,6 +175,7 @@ static void sendFrame(const Frame &f) {
   // One notification carries at most MTU - 3 bytes. notify() goes to every
   // connected laptop, so use the smallest MTU among them.
   uint16_t mtu = 0;
+#if NET0_BLE_LEGACY
   for (auto &peer : server->getPeerDevices(false))
     if (mtu == 0 || peer.second.mtu < mtu) mtu = peer.second.mtu;
   size_t chunk = (mtu > 3) ? mtu - 3 : 20;
@@ -169,6 +186,19 @@ static void sendFrame(const Frame &f) {
     characteristic->notify();
     delay(5);  // give the BLE stack time to send before the next chunk
   }
+#else
+  for (const BLEConnInfo &conn : server.getConnections()) {
+    uint16_t peerMtu = conn.getMTU();
+    if (mtu == 0 || peerMtu < mtu) mtu = peerMtu;
+  }
+  size_t chunk = (mtu > 3) ? mtu - 3 : 20;
+
+  for (size_t off = 0; off < f.len; off += chunk) {
+    size_t n = min(chunk, (size_t)(f.len - off));
+    characteristic.notify(f.data + off, n);
+    delay(5);  // give the BLE stack time to send before the next chunk
+  }
+#endif
 }
 
 // Runs on its own FreeRTOS task so slow BLE sends never block ESP-NOW receive.
@@ -190,6 +220,8 @@ void setupBluetooth() {
   ackQueue = xQueueCreate(16, sizeof(uint32_t));
   messageQueue = xQueueCreate(4, BK_MESSAGE_LEN);
   outQueue = xQueueCreate(QUEUE_LEN, sizeof(Frame));
+
+#if NET0_BLE_LEGACY
   BLEDevice::init(DEVICE_NAME);
   BLEDevice::setMTU(517);  // let the laptop negotiate big packets
 
@@ -212,6 +244,49 @@ void setupBluetooth() {
   advertising->addServiceUUID(SERVICE_UUID);
   advertising->setScanResponse(true);
   BLEDevice::startAdvertising();
+#else
+  BTStatus st = BLE.begin(DEVICE_NAME);
+  if (!st) {
+    Serial.printf("[ble] BLE.begin failed: %s\n", st.toString());
+    return;
+  }
+  BLE.setMTU(517);  // let the laptop negotiate big packets
+
+  server = BLE.createServer();
+  server.onConnect([](BLEServer &s, const BLEConnInfo &conn) {
+    connectionCount++;
+    Serial.printf("[ble] device connected: %s (%d connected)\n",
+                  conn.getAddress().toString().c_str(), connectionCount.load());
+    if (connectionCount.load() < MAX_CONNECTIONS) BLE.startAdvertising();
+  });
+  server.onDisconnect([](BLEServer &s, const BLEConnInfo &conn, uint8_t reason) {
+    if (connectionCount > 0) connectionCount--;
+    rxLen = 0;  // drop any half-received downlink frame
+    Serial.printf("[ble] device disconnected (%d connected, reason=0x%02X)\n",
+                  connectionCount.load(), reason);
+    BLE.startAdvertising();
+  });
+
+  static const BLEUUID serviceUuid(SERVICE_UUID);
+  static const BLEUUID charUuid(CHARACTERISTIC_UUID);
+  BLEService service = server.createService(serviceUuid);
+  characteristic = service.createCharacteristic(
+      charUuid,
+      BLEProperty::Read | BLEProperty::Write | BLEProperty::WriteNR | BLEProperty::Notify,
+      BLEPermission::ReadWriteOpen);
+  characteristic.onWrite([](BLECharacteristic &c, const BLEConnInfo &) {
+    size_t len = 0;
+    const uint8_t *d = c.getValue(&len);
+    if (d && len > 0) processDownlinkBytes(d, len);
+  });
+  characteristic.setValue("Gateway online");
+  server.start();
+
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(serviceUuid);
+  advertising.setScanResponse(true);
+  BLE.startAdvertising();
+#endif
   Serial.printf("[ble] advertising as \"%s\"\n", DEVICE_NAME);
 
   xTaskCreate(senderTask, "ble_sender", 4096, nullptr, 1, nullptr);

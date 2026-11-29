@@ -10,7 +10,10 @@ from packets.packet_handler import handle_uplink
 # bluetooth gateway connection
 SERVICE_UUID = "7b2f3a91-8c64-4f2e-a7d1-91c8e7b5d421"
 CHARACTERISTIC_UUID = "a12b3c45-6789-4def-8123-456789abcdef"
+GATEWAY_BLE_NAME = "Gateway-Node"
 SCAN_INTERVAL = 5
+MAX_BLE_WRITE_CHUNK = 512
+MIN_BLE_WRITE_CHUNK = 20
 
 # -- logging --
 logger = logging.getLogger(__name__)
@@ -26,6 +29,11 @@ _downlink_queue: asyncio.Queue[bytes] | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 
 
+def is_ble_connected() -> bool:
+    """Return True when the BLE client is currently connected to the gateway."""
+    return ble_client is not None and ble_client.is_connected
+
+
 # -- bluetooth --
 async def find_esp32():
 
@@ -38,19 +46,19 @@ async def find_esp32():
 
     for device, advertisement_data in devices.values():
 
-        logger.info(
+        logger.debug(
             f"Found device: {device.name} | {device.address}"
         )
 
-        service_uuids = advertisement_data.service_uuids
-
-        if SERVICE_UUID.lower() in [
+        service_uuids = [
             uuid.lower()
-            for uuid in service_uuids
-        ]:
+            for uuid in (advertisement_data.service_uuids or [])
+        ]
+
+        if SERVICE_UUID.lower() in service_uuids or device.name == GATEWAY_BLE_NAME:
 
             logger.info(
-                "Found gateway ESP32"
+                f"Found gateway ESP32: {device.name} ({device.address})"
             )
 
             return device
@@ -63,79 +71,103 @@ def _on_notify(sender, data: bytearray):
     if _uplink_queue is None or _loop is None:
         return
 
-    _loop.call_soon_threadsafe(
-        _uplink_queue.put_nowait,
-        bytes(data),
-    )
+    try:
+        _loop.call_soon_threadsafe(
+            _uplink_queue.put_nowait,
+            bytes(data),
+        )
+    except RuntimeError:
+        pass
 
 
 def queue_downlink(framed: bytes) -> bool:
     """Queue framed downlink bytes for BLE write. Returns False if gateway is not ready."""
 
-    if _downlink_queue is None or _loop is None:
+    if _downlink_queue is None or _loop is None or not is_ble_connected():
         return False
 
-    _loop.call_soon_threadsafe(
-        _downlink_queue.put_nowait,
-        framed,
-    )
+    try:
+        _loop.call_soon_threadsafe(
+            _downlink_queue.put_nowait,
+            framed,
+        )
+    except RuntimeError:
+        return False
     return True
-
-
-def _queue_downlink(framed: bytes) -> None:
-    queue_downlink(framed)
 
 
 async def _process_uplink(chunk: bytes):
 
     global _rx_buffer
 
-    try:
+    payloads = feed_frames(
+        _rx_buffer,
+        chunk
+    )
 
-        payloads = feed_frames(
-            _rx_buffer,
-            chunk
-        )
-
-        for payload in payloads:
-
+    for payload in payloads:
+        try:
             pkt = decode_uplink(payload)
-
             logger.info(
                 f"Uplink {pkt.type} ({len(payload)} bytes)"
             )
-
             await asyncio.to_thread(
                 handle_uplink,
                 pkt,
-                _queue_downlink,
+                queue_downlink,
+            )
+        except Exception as e:
+            logger.error(
+                f"Failed to handle BLE payload ({len(payload)} bytes): {e}"
             )
 
-    except Exception as e:
 
-        logger.error(
-            f"Failed to parse BLE payload: {e}"
-        )
+def _downlink_chunk_size(client: BleakClient) -> int:
+    mtu = getattr(client, "mtu_size", None) or 23
+    return max(MIN_BLE_WRITE_CHUNK, min(MAX_BLE_WRITE_CHUNK, mtu - 3))
 
 
 async def _flush_downlink(client: BleakClient):
+    """Drain the downlink queue, chunking each frame to the negotiated BLE MTU."""
 
     if _downlink_queue is None:
         return
 
-    while not _downlink_queue.empty():
+    chunk_size = _downlink_chunk_size(client)
 
-        framed = _downlink_queue.get_nowait()
+    while True:
+        try:
+            framed = _downlink_queue.get_nowait()
+        except asyncio.QueueEmpty:
+            break
 
-        await client.write_gatt_char(
-            CHARACTERISTIC_UUID,
-            framed,
-            response=False,
-        )
+        try:
+            for off in range(0, len(framed), chunk_size):
+                await client.write_gatt_char(
+                    CHARACTERISTIC_UUID,
+                    framed[off:off + chunk_size],
+                    response=False,
+                )
+                if off + chunk_size < len(framed):
+                    await asyncio.sleep(0.01)
 
-        logger.info(
-            f"Sent downlink ({len(framed)} bytes)"
-        )
+            logger.info(
+                f"Sent downlink ({len(framed)} bytes, chunk={chunk_size})"
+            )
+        except Exception:
+            # Put unsent/failed frame back so reconnect or caller visibility isn't silently lost.
+            _downlink_queue.put_nowait(framed)
+            raise
+
+
+def _drain_queue(q: asyncio.Queue[bytes] | None) -> None:
+    if q is None:
+        return
+    while True:
+        try:
+            q.get_nowait()
+        except asyncio.QueueEmpty:
+            break
 
 
 async def connect_to_esp32():
@@ -173,55 +205,62 @@ async def connect_to_esp32():
                 f"Connecting to {device.name}..."
             )
 
-            client = BleakClient(device)
+            disconnected = asyncio.Event()
 
-            await client.connect()
-
-            if client.is_connected:
-
-                ble_client = client
-                ble_device = device
-                _rx_buffer.clear()
-
-                await client.start_notify(
-                    CHARACTERISTIC_UUID,
-                    _on_notify,
-                )
-
-                logger.info(
-                    f"Connected to {device.name}"
-                )
-
-                # stay connected + handle packets
-                while client.is_connected:
-
+            def _on_disconnect(_client):
+                if _loop is not None:
                     try:
-
-                        chunk = await asyncio.wait_for(
-                            _uplink_queue.get(),
-                            timeout=0.1,
-                        )
-
-                        await _process_uplink(chunk)
-
-                    except asyncio.TimeoutError:
+                        _loop.call_soon_threadsafe(disconnected.set)
+                    except RuntimeError:
                         pass
 
-                    await _flush_downlink(client)
+            async with BleakClient(device, disconnected_callback=_on_disconnect) as client:
 
-                logger.warning(
-                    "Gateway ESP32 disconnected."
-                )
+                if client.is_connected:
 
-                try:
-                    await client.stop_notify(
-                        CHARACTERISTIC_UUID
+                    ble_client = client
+                    ble_device = device
+                    _rx_buffer.clear()
+                    _drain_queue(_uplink_queue)
+
+                    await client.start_notify(
+                        CHARACTERISTIC_UUID,
+                        _on_notify,
                     )
-                except Exception:
-                    pass
 
-                ble_client = None
-                ble_device = None
+                    logger.info(
+                        f"Connected to {device.name} (mtu={getattr(client, 'mtu_size', '?')})"
+                    )
+
+                    while client.is_connected and not disconnected.is_set():
+
+                        try:
+
+                            chunk = await asyncio.wait_for(
+                                _uplink_queue.get(),
+                                timeout=0.1,
+                            )
+
+                            await _process_uplink(chunk)
+
+                        except asyncio.TimeoutError:
+                            pass
+
+                        await _flush_downlink(client)
+
+                    logger.warning(
+                        "Gateway ESP32 disconnected."
+                    )
+
+                    try:
+                        await client.stop_notify(
+                            CHARACTERISTIC_UUID
+                        )
+                    except Exception:
+                        pass
+
+        except asyncio.CancelledError:
+            raise
 
         except Exception as e:
 
@@ -229,6 +268,9 @@ async def connect_to_esp32():
                 f"BLE error: {e}"
             )
 
+        finally:
+            _rx_buffer.clear()
+            _drain_queue(_uplink_queue)
             ble_client = None
             ble_device = None
 
@@ -239,3 +281,4 @@ async def connect_to_esp32():
         await asyncio.sleep(
             SCAN_INTERVAL
         )
+

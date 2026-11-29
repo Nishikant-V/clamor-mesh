@@ -253,7 +253,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -307,7 +307,9 @@ async def root():
 
     return {
         "status": "online",
-        "service": "net0 Portal"
+        "service": "net0 Portal",
+        "ble_enabled": ENABLE_BLE,
+        "ble_connected": esp_manager.is_ble_connected(),
     }
 
 
