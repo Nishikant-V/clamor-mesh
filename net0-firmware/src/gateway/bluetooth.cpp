@@ -58,7 +58,10 @@ static void handleDownlinkFrame(const uint8_t *f, size_t len) {
     uint32_t acked = f[4] | (f[5] << 8) | (f[6] << 16) | ((uint32_t)f[7] << 24);
     xQueueSend(ackQueue, &acked, 0);
   } else if (f[0] == PKT_MESSAGE && len >= BK_MESSAGE_LEN) {
-    if (xQueueSend(messageQueue, f, 0) != pdTRUE) Serial.println("[ble] message queue full, dropped a message");
+    uint8_t padded[BK_MESSAGE_LEN_V2] = {};
+    size_t copyLen = len < BK_MESSAGE_LEN_V2 ? len : BK_MESSAGE_LEN_V2;
+    memcpy(padded, f, copyLen);
+    if (xQueueSend(messageQueue, padded, 0) != pdTRUE) Serial.println("[ble] message queue full, dropped a message");
   } else {
     Serial.printf("[ble] ignored downlink type %u (%u bytes)\n", f[0], (unsigned)len);
   }
@@ -218,7 +221,7 @@ static void senderTask(void *) {
 
 void setupBluetooth() {
   ackQueue = xQueueCreate(16, sizeof(uint32_t));
-  messageQueue = xQueueCreate(4, BK_MESSAGE_LEN);
+  messageQueue = xQueueCreate(4, BK_MESSAGE_LEN_V2);
   outQueue = xQueueCreate(QUEUE_LEN, sizeof(Frame));
 
 #if NET0_BLE_LEGACY
@@ -284,6 +287,7 @@ void setupBluetooth() {
 
   BLEAdvertising advertising = BLE.getAdvertising();
   advertising.addServiceUUID(serviceUuid);
+  advertising.setName(DEVICE_NAME);
   advertising.setScanResponse(true);
   BLE.startAdvertising();
 #endif

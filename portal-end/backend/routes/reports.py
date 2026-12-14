@@ -123,7 +123,7 @@ def create_report(payload: ReportCreate, db: Session = Depends(get_db)):
         ai_summary=payload.ai_summary,
         ai_responders=payload.ai_responders,
         created_at=now,
-        acked_at=now,
+        acked_at=None,
     )
     db.add(report)
     db.commit()

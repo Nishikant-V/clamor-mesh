@@ -207,7 +207,7 @@ bool meshIsConnected() {
 static bool isValid(Packet &p) {
   if (p.magic != NET0_MAGIC || p.version != NET0_VERSION) return false;
   if (p.msg_id == 0 || p.path_len > MAX_PATH) return false;
-  if (p.type < PKT_REPORT || p.type > PKT_MESSAGE) return false;
+  if (p.type < PKT_REPORT || p.type > PKT_MSG_ACK) return false;
   p.name[NAME_LEN - 1] = '\0';          // never trust strings off the air
   p.location[LOCATION_LEN - 1] = '\0';
   p.message[MESSAGE_LEN - 1] = '\0';
@@ -220,6 +220,7 @@ static const char *typeName(uint8_t type) {
     case PKT_USER_REPLY: return "user_reply";
     case PKT_ACK: return "ack";
     case PKT_MESSAGE: return "message";
+    case PKT_MSG_ACK: return "msg_ack";
     default: return "heartbeat";
   }
 }
@@ -281,6 +282,7 @@ static void sendPacket(const Packet &p) {
 // otherwise). It doesn't hurt ESP-NOW receive: with no AP connection the
 // radio stays awake and time-shares between Wi-Fi and BLE.
 static void initRadio(const char *apName, bool modemSleep = false) {
+  randomSeed(esp_random());  // avoid identical backoff/forward jitter across boards
   if (apName) {
     // Node: Wi-Fi AP for phones + ESP-NOW on the same radio/channel.
     WiFi.mode(WIFI_AP_STA);

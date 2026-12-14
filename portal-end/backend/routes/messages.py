@@ -1,3 +1,4 @@
+import random
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -88,17 +89,19 @@ def send_message(payload: MessageSend, db: Session = Depends(get_db)):
         )
         reply_to = latest.msg_id if latest is not None else 0
 
+    msg_id = random.randint(1, 0x7FFFFFFF)
     downlink = DownlinkMessage(
         target_node=user.origin,
         user_id=payload.user_id,
         reply_to=reply_to,
         sender=payload.sender,
         text=payload.text,
+        msg_id=msg_id,
     )
 
     now = datetime.now(timezone.utc)
     msg = Message(
-        msg_id=None,
+        msg_id=msg_id,
         direction="downlink",
         user_id=payload.user_id,
         reply_to=reply_to,

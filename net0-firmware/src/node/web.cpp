@@ -10,6 +10,7 @@
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_http_server.h>
 #include <esp_https_server.h>
 #include <esp_netif.h>
@@ -102,10 +103,19 @@ static void jsonString(String &out, const char *s) {
   out += '"';
 }
 
+static void maybeCloseHttps(httpd_req_t *req) {
+  // Browsers keep-alive multiple parallel sockets; closing HTTPS after each response
+  // frees the ~35-40 KB mbedTLS session immediately for the next request.
+  if (httpsServer && req->handle == httpsServer) {
+    httpd_resp_set_hdr(req, "Connection", "close");
+  }
+}
+
 static esp_err_t sendJson(httpd_req_t *req, const char *status, const char *json) {
   httpd_resp_set_status(req, status);
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  maybeCloseHttps(req);
   return httpd_resp_sendstr(req, json);
 }
 
@@ -181,6 +191,7 @@ static esp_err_t sendFile(httpd_req_t *req, const char *path, const char *type) 
     return httpd_resp_sendstr(req, "Web files missing. Run: pio run -e <board> -t uploadfs");
   }
   httpd_resp_set_type(req, type);
+  maybeCloseHttps(req);
   char buf[1024];
   size_t n;
   while ((n = f.read((uint8_t *)buf, sizeof(buf))) > 0) {
@@ -292,6 +303,7 @@ static esp_err_t handleMessages(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  maybeCloseHttps(req);
   httpd_resp_sendstr_chunk(req, "{\"messages\":[");
   ChatEntry e;
   String line;
@@ -330,6 +342,7 @@ static esp_err_t handleStatus(httpd_req_t *req) {
 static esp_err_t redirectToForm(httpd_req_t *req, httpd_err_code_t) {
   httpd_resp_set_status(req, "302 Found");
   httpd_resp_set_hdr(req, "Location", httpd_get_global_user_ctx(req->handle) ? "https://" HTTPS_HOST "/" : "http://192.168.4.1/");
+  maybeCloseHttps(req);
   return httpd_resp_send(req, nullptr, 0);
 }
 
@@ -365,17 +378,37 @@ static uint8_t *loadPem(const char *path, size_t &len) {
 
 static int secureMarker = 1;  // global_user_ctx != null marks the HTTPS server (for redirects)
 
+static void logHeapStats(const char *tag) {
+  size_t free8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  Serial.printf("[mem] %s: free_heap=%u free_8bit=%u largest_block=%u\n",
+                tag, ESP.getFreeHeap(), (unsigned)free8, (unsigned)largest);
+}
+
+static void httpsUserCb(esp_https_server_user_cb_arg_t *arg) {
+  if (!arg) return;
+  if (arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_ERROR) {
+    logHeapStats("tls_sess_error");
+  } else if (arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_CREATE) {
+    logHeapStats("tls_sess_create");
+  } else if (arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_CLOSE) {
+    logHeapStats("tls_sess_close");
+  }
+}
+
 void webBegin() {
   if (!LittleFS.begin(true)) Serial.println("[web] LittleFS mount failed");
   if (!LittleFS.exists("/index.html")) Serial.println("[web] WARNING: web files missing, run -t uploadfs");
   userIds.begin("users", false);
   userLock = xSemaphoreCreateMutex();
+  logHeapStats("web_init_before");
 
   // Plain HTTP on port 80 (captive portal + fallback without GPS).
   httpd_config_t http = HTTPD_DEFAULT_CONFIG();
   http.server_port = 80;
   http.ctrl_port = 32768;
   http.stack_size = 8192;
+  http.max_open_sockets = 3;     // preserve heap/sockets for HTTPS TLS sessions
   http.max_uri_handlers = 12;
   http.lru_purge_enable = true;  // phones open many connections; drop idle ones
   if (httpd_start(&httpServer, &http) == ESP_OK) addRoutes(httpServer);
@@ -398,16 +431,21 @@ void webBegin() {
     https.httpd.ctrl_port = 32769;  // each server needs its own control port
     https.httpd.stack_size = 12288;
     https.httpd.max_uri_handlers = 12;
-    https.httpd.max_open_sockets = 3;  // each TLS connection uses ~25 KB of RAM
+    https.httpd.max_open_sockets = 2;  // cap concurrent ~40 KB TLS sessions to avoid -0x008D OOM
     https.httpd.lru_purge_enable = true;
+    https.httpd.recv_wait_timeout = 3;
+    https.httpd.send_wait_timeout = 3;
     https.httpd.global_user_ctx = &secureMarker;
-    if (httpd_ssl_start(&httpsServer, &https) == ESP_OK) {
+    https.user_cb = httpsUserCb;
+    esp_err_t err = httpd_ssl_start(&httpsServer, &https);
+    if (err == ESP_OK) {
       addRoutes(httpsServer);
       Serial.println("[web] HTTPS up at https://" HTTPS_HOST "/");
     } else {
-      Serial.println("[web] HTTPS server failed to start (bad cert/key?)");
+      Serial.printf("[web] HTTPS server failed to start: %s (0x%x)\n", esp_err_to_name(err), err);
       httpsServer = nullptr;
     }
   }
+  logHeapStats("web_init_after");
   Serial.printf("[web] HTTP up at http://192.168.4.1/ (free heap %u)\n", ESP.getFreeHeap());
 }

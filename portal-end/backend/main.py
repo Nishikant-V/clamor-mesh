@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 OFFLINE_SWEEP_INTERVAL = 5
 
 ENABLE_BLE = os.getenv("ENABLE_BLE", "0") == "1"
+SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "0") == "1"
 
 DEBUG = os.getenv("DEBUG", "1") != "0"
 
@@ -169,22 +170,24 @@ async def lifespan(app: FastAPI):
     # Apply compatibility updates
     _ensure_report_columns()
 
-    # Auto-seed initial incidents if database is empty (e.g. Render fresh container)
-    try:
-        from database import SessionLocal
-        from models.report import Report
-        from scripts.seed_db import seed, load_json
-        from pathlib import Path
+    # Auto-seed sample incidents only when explicitly enabled (SEED_DEMO_DATA=1)
+    if SEED_DEMO_DATA:
+        try:
+            from database import SessionLocal
+            from models.report import Report
+            from scripts.seed_db import seed, load_json
 
-        with SessionLocal() as _db:
-            if _db.query(Report).count() == 0:
-                seed_file = Path(__file__).resolve().parent / "data" / "seed_data.json"
-                if seed_file.exists():
-                    logger.info("Database empty on startup. Auto-seeding default incidents...")
-                    seed(load_json(seed_file), mode="merge")
-                    logger.info("Auto-seeding complete.")
-    except Exception as e:
-        logger.warning(f"Startup auto-seed skipped or failed: {e}")
+            with SessionLocal() as _db:
+                if _db.query(Report).count() == 0:
+                    seed_file = Path(__file__).resolve().parent / "data" / "seed_data.json"
+                    if seed_file.exists():
+                        logger.info("SEED_DEMO_DATA=1 and database empty. Seeding sample incidents...")
+                        seed(load_json(seed_file), mode="merge")
+                        logger.info("Sample seeding complete.")
+        except Exception as e:
+            logger.warning(f"Startup demo seed skipped or failed: {e}")
+    else:
+        logger.info("Demo auto-seeding disabled (SEED_DEMO_DATA=0)")
 
     # Baseline clustering for existing reports
     from ai.cluster import enqueue_baseline

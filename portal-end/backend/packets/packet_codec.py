@@ -29,6 +29,7 @@ from packets.serial_schema import (
     Gps,
     Heartbeat,
     Message,
+    MsgAck,
     Neighbor,
     Report,
     Role,
@@ -42,6 +43,7 @@ PKT_USER_REPLY = 2
 PKT_HEARTBEAT = 3
 PKT_ACK = 4
 PKT_MESSAGE = 5
+PKT_MSG_ACK = 6
 
 # -- framing --
 FRAME_HEADER = struct.Struct("<H")
@@ -74,12 +76,14 @@ _HEARTBEAT_HDR = struct.Struct(
 _NEIGHBOR = struct.Struct("<Bb")
 
 # -- downlink layouts --
+_MSG_ACK = struct.Struct("<B I B H B")
 _ACK = struct.Struct("<B B H I")
 _MESSAGE_HDR = struct.Struct("<B B H I")
 _MESSAGE_SENDER = struct.Struct(f"<{SENDER_MAX}s")
 _MESSAGE_TEXT = struct.Struct(f"<{REPLY_MSG_MAX}s")
+_MESSAGE_ID = struct.Struct("<I")
 
-UplinkPacket = Union[Report, UserReply, Heartbeat]
+UplinkPacket = Union[Report, UserReply, Heartbeat, MsgAck]
 DownlinkPacket = Union[Ack, Message]
 
 
@@ -179,6 +183,18 @@ def decode_uplink(payload: bytes) -> UplinkPacket:
 
     if pkt_type == PKT_HEARTBEAT:
         return _decode_heartbeat(payload)
+
+    if pkt_type == PKT_MSG_ACK:
+        if len(payload) < _MSG_ACK.size:
+            raise ValueError(f"msg_ack too short: {len(payload)} < {_MSG_ACK.size}")
+        _, acked_msg_id, origin, user_id, stage = _MSG_ACK.unpack_from(payload, 0)
+        return MsgAck(
+            type="msg_ack",
+            acked_msg_id=acked_msg_id,
+            origin=origin,
+            user_id=user_id,
+            stage=stage,
+        )
 
     raise ValueError(
         f"unknown uplink type: {pkt_type}"
@@ -402,6 +418,7 @@ def encode_downlink(pkt: DownlinkPacket) -> bytes:
             + _MESSAGE_TEXT.pack(
                 _encode_c_string(pkt.text, REPLY_MSG_MAX)
             )
+            + (_MESSAGE_ID.pack(pkt.msg_id) if pkt.msg_id else b"")
         )
 
     raise TypeError(

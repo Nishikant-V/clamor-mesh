@@ -71,7 +71,7 @@ function startGps() {
   navigator.geolocation.watchPosition(
     (pos) => {
       answered = true;
-      fix = pos.coords;
+      if (!fix || pos.coords.accuracy <= fix.accuracy) fix = pos.coords;
       gps.textContent = `\u{1F4CD} GPS location found (within ${Math.round(fix.accuracy)} m)`;
       gps.className = "gps ok";
     },

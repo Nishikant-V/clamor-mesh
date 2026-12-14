@@ -23,8 +23,9 @@
 
 #define BK_MAX_PAYLOAD 1024   // report is 705 bytes, user_reply 422
 
-// Downlink message (backend -> gateway): [type][target_node][user_id u16][reply_to u32][sender 32][text 400]
+// Downlink message (backend -> gateway): [type][target_node][user_id u16][reply_to u32][sender 32][text 400][optional msg_id u32]
 #define BK_MESSAGE_LEN (8 + BK_SENDER_MAX + BK_REPLY_MSG_MAX)
+#define BK_MESSAGE_LEN_V2 (BK_MESSAGE_LEN + 4)
 
 // Little writer: appends fixed-width little-endian fields to a buffer.
 struct BkWriter {
@@ -127,7 +128,23 @@ static inline bool bkDecodeMessage(const uint8_t *f, size_t len, Packet &p) {
   if (n >= MESSAGE_LEN) n = MESSAGE_LEN - 1;
   memcpy(p.message, f + 8 + BK_SENDER_MAX, n);
   p.message[n] = '\0';
+  if (len >= BK_MESSAGE_LEN_V2) {
+    uint32_t mid = f[BK_MESSAGE_LEN] | (f[BK_MESSAGE_LEN + 1] << 8) |
+                   (f[BK_MESSAGE_LEN + 2] << 16) | ((uint32_t)f[BK_MESSAGE_LEN + 3] << 24);
+    if (mid) p.msg_id = mid;
+  }
   return true;
+}
+
+// Uplink message delivery ACK (node -> gateway -> backend): [type=6][acked_msg_id u32][origin u8][user_id u16][stage u8]
+static inline size_t bkEncodeMsgAck(const Packet &p, uint8_t *out) {
+  BkWriter w{out, 0};
+  w.u8(PKT_MSG_ACK);
+  w.u32(p.ref_id);    // acknowledged downlink PKT_MESSAGE msg_id
+  w.u8(p.origin);     // node that received the message
+  w.u16(p.user_id);   // target user ID (0 = broadcast)
+  w.u8(p.category);   // stage: 1 = node_received
+  return w.len;
 }
 
 // Returns payload length, or 0 if this packet type isn't sent to the backend.
@@ -135,5 +152,6 @@ static inline size_t bkEncode(const Packet &p, uint8_t *out) {
   if (p.type == PKT_REPORT) return bkEncodeReport(p, out);
   if (p.type == PKT_USER_REPLY) return bkEncodeUserReply(p, out);
   if (p.type == PKT_HEARTBEAT) return bkEncodeHeartbeat(p, out);
+  if (p.type == PKT_MSG_ACK) return bkEncodeMsgAck(p, out);
   return 0;
 }

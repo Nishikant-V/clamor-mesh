@@ -12,9 +12,11 @@ def utcnow() -> datetime:
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./portal.db")
 
-# Normalize PostgreSQL URLs
+# Normalize PostgreSQL URLs for psycopg (v3)
 if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 

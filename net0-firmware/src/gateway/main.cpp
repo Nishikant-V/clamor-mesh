@@ -193,8 +193,8 @@ static void backendAcked(uint32_t msgId) {
 // Nobody ACKs a message; the phone's node keeps only the first copy.
 static void startMessage(const uint8_t *frame) {
   Packet p = newPacket(PKT_MESSAGE);
-  if (!bkDecodeMessage(frame, BK_MESSAGE_LEN, p)) return;
-  Serial.printf("[msg] backend -> node %u user %u from \"%s\": %s\n", p.target, p.user_id, p.location, p.message);
+  if (!bkDecodeMessage(frame, BK_MESSAGE_LEN_V2, p)) return;
+  Serial.printf("[msg] backend -> node %u user %u id=%08X from \"%s\": %s\n", p.target, p.user_id, p.msg_id, p.location, p.message);
   floodRepeated(p, MESSAGE_SENDS, MESSAGE_RESEND_MS);
 }
 
@@ -259,7 +259,7 @@ void loop() {
   uint32_t ackedId;
   while (nextBackendAck(ackedId)) backendAcked(ackedId);
 
-  static uint8_t frame[BK_MESSAGE_LEN];
+  static uint8_t frame[BK_MESSAGE_LEN_V2];
   while (nextBackendMessage(frame)) startMessage(frame);
   resendOutgoing();
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from datetime import timedelta
 
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ from models.node import Node
 from models.report import Report as ReportRow
 from models.user import upsert_user
 from packets.packet_codec import encode_downlink, frame_packet
-from packets.serial_schema import Ack, Heartbeat, Report, UserReply, priority_from_category
+from packets.serial_schema import Ack, Heartbeat, MsgAck, Report, UserReply, priority_from_category
 
 # -- configuration --
 HEARTBEAT_TIMEOUT_S = 35
@@ -20,10 +21,28 @@ HEARTBEAT_TIMEOUT_S = 35
 # -- logging --
 logger = logging.getLogger(__name__)
 
+# -- live packet log (in-memory ring buffer for gateway monitoring) --
+_packet_log: deque[dict] = deque(maxlen=100)
+
+
+def _record_packet(direction: str, pkt_type: str, msg_id: int | None, origin: int | None, status: str) -> None:
+    _packet_log.appendleft({
+        "ts": utcnow().isoformat(),
+        "direction": direction,
+        "type": pkt_type,
+        "msg_id": msg_id,
+        "origin": origin,
+        "status": status,
+    })
+
+
+def get_recent_packets(limit: int = 50) -> list[dict]:
+    return list(_packet_log)[: max(1, min(limit, 100))]
+
 
 # -- public --
 def handle_uplink(
-    pkt: Report | UserReply | Heartbeat,
+    pkt: Report | UserReply | Heartbeat | MsgAck,
     send_downlink=None,
 ) -> None:
 
@@ -41,6 +60,9 @@ def handle_uplink(
 
         elif isinstance(pkt, UserReply):
             _handle_user_reply(db, pkt, send_downlink)
+
+        elif isinstance(pkt, MsgAck):
+            _handle_msg_ack(db, pkt)
 
         else:
             logger.warning(
@@ -156,6 +178,7 @@ def _handle_heartbeat(db: Session, pkt: Heartbeat) -> None:
     logger.info(
         f"Node {pkt.node} heartbeat"
     )
+    _record_packet("uplink", "heartbeat", None, pkt.node, "received")
 
 
 def _handle_report(
@@ -222,19 +245,19 @@ def _handle_report(
         priority=priority_from_category(int(pkt.category)),
     )
 
-    report.acked_at = utcnow()
-    db.add(report)
-
     logger.info(
         f"Saved report msg_id={pkt.msg_id} user={pkt.user_id}"
     )
 
-    _send_ack(
+    ack_queued = _send_ack(
         send_downlink,
         target_node=pkt.origin,
         user_id=pkt.user_id,
         acked_msg_id=pkt.msg_id,
     )
+    report.acked_at = utcnow() if ack_queued else None
+    db.add(report)
+    _record_packet("uplink", "report", pkt.msg_id, pkt.origin, "ack_queued" if ack_queued else "saved")
 
     return True
 
@@ -298,15 +321,31 @@ def _handle_user_reply(
     )
 
 
+def _handle_msg_ack(db: Session, pkt: MsgAck) -> None:
+    msg = (
+        db.query(MessageRow)
+        .filter(MessageRow.msg_id == pkt.acked_msg_id, MessageRow.direction == "downlink")
+        .first()
+    )
+    if msg is None:
+        logger.info(f"msg_ack for unknown msg_id={pkt.acked_msg_id} from node {pkt.origin}")
+        _record_packet("uplink", "msg_ack", pkt.acked_msg_id, pkt.origin, "unmatched")
+        return
+
+    msg.status = "delivered"
+    logger.info(f"Downlink msg_id={pkt.acked_msg_id} delivered to node {pkt.origin} (stage={pkt.stage})")
+    _record_packet("uplink", "msg_ack", pkt.acked_msg_id, pkt.origin, "delivered")
+
+
 def _send_ack(
     send_downlink,
     target_node: int,
     user_id: int,
     acked_msg_id: int,
-) -> None:
+) -> bool:
 
     if send_downlink is None:
-        return
+        return False
 
     ack = Ack(
         target_node=target_node,
@@ -318,8 +357,15 @@ def _send_ack(
         encode_downlink(ack)
     )
 
-    send_downlink(framed)
+    queued = bool(send_downlink(framed))
+    _record_packet("downlink", "ack", acked_msg_id, target_node, "queued" if queued else "dropped")
 
-    logger.info(
-        f"Queued ack msg_id={acked_msg_id} -> node {target_node}"
-    )
+    if queued:
+        logger.info(
+            f"Queued ack msg_id={acked_msg_id} -> node {target_node}"
+        )
+    else:
+        logger.warning(
+            f"Failed to queue ack msg_id={acked_msg_id} -> node {target_node}"
+        )
+    return queued

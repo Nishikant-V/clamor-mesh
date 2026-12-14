@@ -234,6 +234,13 @@ static bool handleRx(RxItem &item) {
         Serial.printf("[msg] %08X for user %u from \"%s\": %s\n", p.msg_id, p.user_id, p.location, p.message);
       }
       triggerSosAlert(true);
+      // Send delivery confirmation back to gateway for this downlink message.
+      Packet mack = newPacket(PKT_MSG_ACK);
+      mack.ref_id = p.msg_id;
+      mack.user_id = p.user_id;
+      mack.category = 1;  // stage: 1 = node_received
+      transmit(mack);
+      Serial.printf("[msg_ack] sent for %08X\n", p.msg_id);
     }
     if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
   }

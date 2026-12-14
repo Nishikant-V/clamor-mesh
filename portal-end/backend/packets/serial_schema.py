@@ -170,7 +170,16 @@ class Heartbeat(_Strict):
     neighbors: list[Neighbor] = Field(default_factory=list, max_length=MAX_NEIGHBORS)
 
 
-Uplink = Annotated[Union[Report, UserReply, Heartbeat], Field(discriminator="type")]
+class MsgAck(_Strict):
+    """Node -> gateway -> backend: confirms a downlink Message reached the target node."""
+    type: Literal["msg_ack"]
+    acked_msg_id: U32
+    origin: NodeId
+    user_id: U16
+    stage: U8 = 1                # 1 = node_received
+
+
+Uplink = Annotated[Union[Report, UserReply, Heartbeat, MsgAck], Field(discriminator="type")]
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +201,7 @@ class Message(_Strict):
     reply_to: U32 = 0            # Report msg_id, 0 = general alert
     sender: str = Field(max_length=SENDER_MAX)
     text: str = Field(max_length=REPLY_MSG_MAX)
+    msg_id: U32 = 0              # backend message ID echoed back in MsgAck
 
 
 Downlink = Annotated[Union[Ack, Message], Field(discriminator="type")]

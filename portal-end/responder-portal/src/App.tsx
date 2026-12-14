@@ -293,7 +293,7 @@ function App() {
       unique.map(async incident => {
         const minutes = etas[incident.id]
         const arrival =
-          minutes != null
+          minutes != null && Number.isFinite(minutes) && minutes > 0 && minutes <= 240
             ? ` Estimated arrival is about ${formatArrival(minutes)}.`
             : ' Help is on the way.'
         const text = `Dispatch #${code} sent for your ${incident.type.toLowerCase()} report.${arrival}`

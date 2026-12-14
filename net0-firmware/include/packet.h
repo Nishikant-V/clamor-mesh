@@ -13,6 +13,7 @@
 #define PKT_HEARTBEAT  3
 #define PKT_ACK        4      // gateway -> origin node: "report ref_id was saved"
 #define PKT_MESSAGE    5      // responders -> phone: text from the portal (gateway floods it)
+#define PKT_MSG_ACK    6      // node -> gateway -> backend: "downlink message ref_id received"
 
 #define TARGET_ALL    255     // message.target: every node
 #define SENDER_LEN    32      // message sender name (backend SENDER_MAX), kept in location[]

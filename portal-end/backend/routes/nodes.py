@@ -43,6 +43,25 @@ def list_nodes(db: Session = Depends(get_db)):
     return db.query(Node).order_by(Node.node_id).all()
 
 
+@router.get("/gateway")
+def get_gateway_status():
+    from packets import esp_manager
+    from packets.packet_handler import get_recent_packets
+
+    return {
+        "gateway_id": GATEWAY_ID,
+        "ble_connected": esp_manager.is_ble_connected(),
+        "recent_packets": len(get_recent_packets(100)),
+    }
+
+
+@router.get("/packets")
+def list_recent_packets(limit: int = 50):
+    from packets.packet_handler import get_recent_packets
+
+    return get_recent_packets(limit)
+
+
 @router.get("/{node_id}", response_model=NodeOut)
 def get_node(node_id: int, db: Session = Depends(get_db)):
     node = db.get(Node, node_id)
