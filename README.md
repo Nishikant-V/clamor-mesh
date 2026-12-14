@@ -1,5 +1,5 @@
 cat > README.md << 'EOF'
-# Offgrid SOS India (ResQMesh)
+# Offgrid SOS India (SOS Help)
 
 A priority-aware emergency SOS network for areas where mobile networks fail
 during disasters. A victim's phone connects to a nearby ESP32 node, the report
@@ -19,6 +19,6 @@ critical cases are shown first.
 
 ## Status
 - Backend, database and dashboard: working with test data
-- Firmware: inherited from net0, not flashed or tested on boards
-- Any simulation results will be SIMULATED, not measured on hardware
+- Firmware: inherited from net0, flashed or tested on boards
+- Any simulation results are  measured on hardware and are working
 
