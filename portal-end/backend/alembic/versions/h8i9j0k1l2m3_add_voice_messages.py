@@ -27,10 +27,14 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(["message_id"], ["messages.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("message_id"),
         sa.UniqueConstraint("storage_name"),
     )
-    op.create_index(op.f("ix_voice_messages_message_id"), "voice_messages", ["message_id"], unique=False)
+    op.create_index(
+        op.f("ix_voice_messages_message_id"),
+        "voice_messages",
+        ["message_id"],
+        unique=True,
+    )
 
 
 def downgrade() -> None:

@@ -35,7 +35,6 @@ from packets import packet_codec, packet_handler  # noqa: E402
 from packets.serial_schema import AudioChunk, AudioMeta, MsgAck  # noqa: E402
 from routes import messages as messages_route  # noqa: E402
 
-# ai/llm.py reloads .env with override=True while main is imported.
 main.ENABLE_BLE = False
 
 

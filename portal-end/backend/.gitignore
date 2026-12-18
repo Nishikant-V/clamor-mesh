@@ -3,3 +3,5 @@ portal.db
 .env
 .env.*
 !.env.example
+# Runtime voice recordings (served over HTTP; never commit user audio)
+storage/

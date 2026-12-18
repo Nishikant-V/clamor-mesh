@@ -1,4 +1,4 @@
-export type AppView = 'home' | 'messages'
+export type AppView = 'home' | 'messages' | 'network'
 
 interface Props {
   view: AppView
@@ -37,6 +37,19 @@ export default function NavRail({ view, unreadCount = 0, onChange }: Props) {
           {unreadCount > 0 && <span className="nav-unread-badge">{badge}</span>}
         </span>
         <span>Messages</span>
+      </button>
+      <button
+        type="button"
+        className={view === 'network' ? 'active' : ''}
+        aria-current={view === 'network' ? 'page' : undefined}
+        aria-label="Network Intelligence"
+        data-nav="network"
+        onClick={() => onChange('network')}
+      >
+        <span className="nav-icon" aria-hidden>
+          ◈
+        </span>
+        <span>Network</span>
       </button>
     </nav>
   )

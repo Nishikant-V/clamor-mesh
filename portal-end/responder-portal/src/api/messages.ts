@@ -41,6 +41,12 @@ export function sendMessage(payload: {
   }).then(normalizeMessage)
 }
 
+export function retryMessage(messageId: number): Promise<PortalMessage> {
+  return request<PortalMessage>(`/api/messages/${messageId}/retry`, {
+    method: 'POST',
+  }).then(normalizeMessage)
+}
+
 export async function sendVoiceMessage(payload: {
   user_id: number
   audio: Blob

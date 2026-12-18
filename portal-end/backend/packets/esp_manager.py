@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import time
 
 from bleak import BleakClient, BleakScanner
 
+from network_monitor import record_gateway_ble_state
 from packets.packet_codec import decode_uplink, feed_frames
-from packets.packet_handler import handle_uplink
+from packets.packet_handler import flush_pending_messages, handle_uplink
 
 # -- configuration --
 # bluetooth gateway connection
@@ -188,6 +190,8 @@ async def connect_to_esp32():
 
     while True:
 
+        ble_connected_recorded = False
+
         try:
 
             device = await find_esp32()
@@ -231,9 +235,24 @@ async def connect_to_esp32():
                         _on_notify,
                     )
 
+                    ble_connected_recorded = True
+                    try:
+                        record_gateway_ble_state(True)
+                    except Exception:
+                        logger.exception("Failed to record gateway BLE connect event")
+
                     logger.info(
                         f"Connected to {device.name} (mtu={getattr(client, 'mtu_size', '?')})"
                     )
+
+                    # Messages created while the gateway was disconnected stay
+                    # pending in the database; flush them as soon as BLE is ready.
+                    try:
+                        await asyncio.to_thread(flush_pending_messages, queue_downlink)
+                    except Exception:
+                        logger.exception("Pending downlink flush failed")
+
+                    next_pending_flush = time.monotonic() + 2.0
 
                     while client.is_connected and not disconnected.is_set():
 
@@ -248,6 +267,13 @@ async def connect_to_esp32():
 
                         except asyncio.TimeoutError:
                             pass
+
+                        if time.monotonic() >= next_pending_flush:
+                            try:
+                                await asyncio.to_thread(flush_pending_messages, queue_downlink)
+                            except Exception:
+                                logger.exception("Pending downlink flush failed")
+                            next_pending_flush = time.monotonic() + 2.0
 
                         await _flush_downlink(client)
 
@@ -276,6 +302,11 @@ async def connect_to_esp32():
             _drain_queue(_uplink_queue)
             ble_client = None
             ble_device = None
+            if ble_connected_recorded:
+                try:
+                    record_gateway_ble_state(False)
+                except Exception:
+                    logger.exception("Failed to record gateway BLE disconnect event")
 
         logger.info(
             "Retrying ESP32 connection..."

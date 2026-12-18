@@ -67,6 +67,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
   const chunks = useRef<Blob[]>([])
   const cancelled = useRef(false)
   const voiceUrlRef = useRef<string | null>(null)
+  const submittingRef = useRef(false)
+  const uploadingVoiceRef = useRef(false)
 
   useEffect(() => {
     if (!composeText) {
@@ -123,7 +125,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
-    if (!text || text.length > MESSAGE_MAX || sending) return
+    if (!text || text.length > MESSAGE_MAX || sending || submittingRef.current) return
+    submittingRef.current = true
     setDraft('')
     setLocalError(null)
     nearBottomRef.current = true
@@ -131,6 +134,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
       await send(text)
     } catch {
       // The failed bubble stays in the thread with a Retry action.
+    } finally {
+      submittingRef.current = false
     }
   }
 
@@ -206,7 +211,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
   }
 
   async function uploadVoice() {
-    if (!voice || sendingVoice) return
+    if (!voice || sendingVoice || uploadingVoiceRef.current) return
+    uploadingVoiceRef.current = true
     setLocalError(null)
     try {
       await sendVoice(voice.blob, voice.durationMs, meshFallback ? 'mesh' : 'http')
@@ -214,6 +220,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
     } catch (err) {
       // Keep the local recording available to retry.
       setLocalError(errorMessage(err, 'Failed to send voice message'))
+    } finally {
+      uploadingVoiceRef.current = false
     }
   }
 
@@ -373,7 +381,7 @@ function deliveryInfo(message: PortalMessage): DeliveryInfo | null {
   if (!status) return null
   if (status === 'pending') return { label: 'Pending', tone: 'pending' }
   if (status === 'sent') return { label: 'Sent', tone: 'sent' }
-  if (status === 'delivered' || status === 'received') return { label: 'Delivered', tone: 'delivered' }
+  if (status === 'delivered') return { label: 'Delivered', tone: 'delivered' }
   if (status === 'failed' || status === 'error') return { label: 'Failed', tone: 'failed' }
   return { label: status.charAt(0).toUpperCase() + status.slice(1), tone: 'pending' }
 }
@@ -384,11 +392,14 @@ function Bubble({
   busy,
 }: {
   message: PortalMessage
-  onRetry: (localId: number) => Promise<void>
+  onRetry: (messageId: number) => Promise<void>
   busy: boolean
 }) {
   const outgoing = message.direction === 'downlink'
-  const failed = message.clientState === 'failed'
+  const status = (message.status || '').toLowerCase()
+  const failed =
+    outgoing &&
+    (message.clientState === 'failed' || status === 'failed' || status === 'error')
   const sending = message.clientState === 'sending'
   const info = outgoing ? deliveryInfo(message) : null
   return (

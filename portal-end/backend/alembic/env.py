@@ -10,27 +10,41 @@ from alembic import context
 config = context.config
 
 # Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# This line sets up loggers basically. When invoked programmatically from the
+# application startup we skip this so the app's logging configuration stays intact.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
-import os
 import sys
 from pathlib import Path
 
 # ensure backend is on sys.path (for `from database import ...`)
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND_DIR))
 
-from database import Base
-from models import Message, Node, Report, User  # noqa: F401 ensure models are imported
+from dotenv import load_dotenv
+
+# Match main.py: load backend/.env before resolving DATABASE_URL.
+load_dotenv(BACKEND_DIR / ".env")
+
+from database import Base, DATABASE_URL  # noqa: E402
+from models import (  # noqa: E402, F401 ensure all models are registered
+    Message,
+    NetworkEvent,
+    Node,
+    Report,
+    User,
+    VoiceMessage,
+)
 
 target_metadata = Base.metadata
 
-# override URL from env (DATABASE_URL) or alembic.ini
+# Use the exact same normalized URL as the application (env DATABASE_URL or the
+# backend-local SQLite default).
 def get_url():
-    return os.getenv("DATABASE_URL", "sqlite:///./portal.db")
+    return DATABASE_URL
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

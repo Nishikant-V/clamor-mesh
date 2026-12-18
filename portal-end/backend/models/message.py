@@ -26,6 +26,9 @@ class Message(Base):
     text: Mapped[str] = mapped_column(String(REPLY_MSG_MAX))
 
     status: Mapped[str] = mapped_column(String(16), default="pending")
+    # Downlink voice delivery transport ("http" metadata notification or
+    # "mesh" chunked ESP-NOW fallback), preserved so retries use the same path.
+    transport: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     user: Mapped["User | None"] = relationship(back_populates="messages")
