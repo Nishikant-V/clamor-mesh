@@ -104,18 +104,41 @@ static inline size_t bkEncodeUserReply(const Packet &p, uint8_t *out) {
   return w.len;
 }
 
+// Heartbeat telemetry is packed into Packet fields that reports use for other
+// purposes (no struct/version change). Old firmware sends zeros, so fall back
+// to safe defaults: role access, battery unknown, no neighbours.
 static inline size_t bkEncodeHeartbeat(const Packet &p, uint8_t *out) {
   BkWriter w{out, 0};
   w.u8(PKT_HEARTBEAT);
   w.u8(p.origin);     // node
-  w.u8(BK_ROLE_ACCESS);
-  w.u8(0);            // clients: not reported yet
+  w.u8((p.category >= 1 && p.category <= 3) ? p.category : BK_ROLE_ACCESS);
+  w.u8(p.people);     // clients
   w.path(p);
-  w.u32(0);           // uptime_s: not reported yet
-  w.u16(0);           // tx
-  w.u16(0);           // rx
-  w.u8(BK_BATTERY_UNKNOWN);
-  w.u8(0);            // neighbor_count
+  w.u32(p.ref_id);    // uptime_s
+  w.u16(p.user_id);   // tx
+  w.u16(p.accuracy_m); // rx
+  w.u8(p.target == 0 ? BK_BATTERY_UNKNOWN : p.target);  // battery %
+
+  // location[] holds up to 16 [id, int8 rssi] pairs; has_gps carries the count.
+  uint8_t count = 0;
+  uint8_t rawCount = p.has_gps;
+  if (rawCount > LOCATION_LEN / 2) rawCount = LOCATION_LEN / 2;
+  for (uint8_t i = 0; i < rawCount && count < 16; i++) {
+    uint8_t id = (uint8_t)p.location[i * 2];
+    if (id < 1 || id > 254) continue;
+    count++;
+  }
+  w.u8(count);
+  uint8_t written = 0;
+  for (uint8_t i = 0; i < rawCount && written < count; i++) {
+    uint8_t id = (uint8_t)p.location[i * 2];
+    if (id < 1 || id > 254) continue;
+    int8_t rssi = (int8_t)p.location[i * 2 + 1];
+    if (rssi > 0) rssi = 0;
+    w.u8(id);
+    w.u8((uint8_t)rssi);
+    written++;
+  }
   return w.len;
 }
 

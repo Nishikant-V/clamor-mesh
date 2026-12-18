@@ -28,8 +28,13 @@ struct RxItem {
 };
 static QueueHandle_t rxQueue;
 
+// ---------- traffic counters (heartbeat telemetry) ----------
+static std::atomic<uint16_t> meshTxCount{0};
+static std::atomic<uint16_t> meshRxCount{0};
+
 static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   if (len != sizeof(Packet)) return;
+  meshRxCount.fetch_add(1, std::memory_order_relaxed);
   RxItem item;
   memcpy(&item.pkt, data, sizeof(Packet));
   item.rssi = info->rx_ctrl->rssi;
@@ -139,6 +144,7 @@ struct LiveNeighbor {
   uint8_t id;
   uint8_t mac[6];
   uint32_t lastHeard;
+  int8_t rssi;
 };
 static LiveNeighbor live[MAX_LIVE];
 // learnNeighbor() runs in loop(); sendPacket() may also run on web server tasks.
@@ -155,7 +161,7 @@ static void addPeer(const uint8_t *mac) {
 
 // Call for every valid packet from an accepted neighbor (before dedup: a
 // duplicate still proves the neighbor is alive).
-static void learnNeighbor(uint8_t id, const uint8_t *mac) {
+static void learnNeighbor(uint8_t id, const uint8_t *mac, int8_t rssi = 0) {
   uint32_t now = millis();
   LiveNeighbor *slot = nullptr;
   bool isNew = false;
@@ -179,6 +185,7 @@ static void learnNeighbor(uint8_t id, const uint8_t *mac) {
   slot->id = id;
   memcpy(slot->mac, mac, 6);
   slot->lastHeard = now;
+  slot->rssi = rssi;
   portEXIT_CRITICAL(&liveLock);
 
   if (isNew || macChanged) {
@@ -249,7 +256,8 @@ static void sendTo(const uint8_t *mac, const Packet &p) {
     delay(2);
     err = esp_now_send(mac, (const uint8_t *)&p, sizeof(Packet));
   }
-  if (err != ESP_OK) Serial.printf("[tx] esp_now_send failed: %s\n", esp_err_to_name(err));
+  if (err == ESP_OK) meshTxCount.fetch_add(1, std::memory_order_relaxed);
+  else Serial.printf("[tx] esp_now_send failed: %s\n", esp_err_to_name(err));
 }
 
 static bool inPath(const Packet &p, uint8_t id) {

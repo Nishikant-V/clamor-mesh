@@ -11,12 +11,27 @@ import os
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 logger = logging.getLogger(__name__)
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
-# backend/.env is the project key. Override a stale key inherited by the server process.
-load_dotenv(_ENV_PATH, override=True)
+
+
+def _load_llm_env() -> None:
+    """Refresh only Gemini settings from backend/.env.
+
+    backend/.env is the project key, so it overrides a stale GEMINI_* value
+    inherited by the server process. Other environment variables (DATABASE_URL,
+    ENABLE_BLE, test overrides, ...) must never be overwritten by this module.
+    """
+    values = dotenv_values(_ENV_PATH)
+    for key in ("GEMINI_API_KEY", "GEMINI_MODEL"):
+        value = values.get(key)
+        if value is not None:
+            os.environ[key] = value
+
+
+_load_llm_env()
 
 _last_error: str | None = None
 
@@ -44,13 +59,13 @@ _client_key: str | None = None
 
 
 def gemini_configured() -> bool:
-    load_dotenv(_ENV_PATH, override=True)
+    _load_llm_env()
     return bool(os.getenv("GEMINI_API_KEY", "").strip())
 
 
 def _client():
     global _client_instance, _client_key
-    load_dotenv(_ENV_PATH, override=True)
+    _load_llm_env()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None

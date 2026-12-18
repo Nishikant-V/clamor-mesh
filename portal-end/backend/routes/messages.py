@@ -21,6 +21,7 @@ from packets.packet_codec import (
     encode_downlink,
     frame_packet,
 )
+from packets.packet_handler import build_downlink_frames, expire_delivery_timeouts
 from packets.serial_schema import REPLY_MSG_MAX, SENDER_MAX
 from packets.serial_schema import Message as DownlinkMessage
 from schemas.message import MessageOut
@@ -87,6 +88,7 @@ def list_messages(
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
+    expire_delivery_timeouts()
     q = db.query(Message).order_by(Message.created_at.desc())
     if user_id is not None:
         q = q.filter(Message.user_id == user_id)
@@ -216,6 +218,7 @@ async def upload_voice_message(
             sender=sender.strip() or ("Portal" if direction == "downlink" else "Civilian"),
             text="Voice message",
             status="pending" if direction == "downlink" else "received",
+            transport=transport if direction == "downlink" else None,
             created_at=datetime.now(timezone.utc),
         )
         message.audio = VoiceMessage(
@@ -285,6 +288,7 @@ def _messages_for_user(
     direction: str,
     limit: int,
 ) -> list[Message]:
+    expire_delivery_timeouts()
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -317,12 +321,61 @@ def list_downstream_messages(
 
 @router.get("/{message_id}", response_model=MessageOut)
 def get_message(message_id: int, db: Session = Depends(get_db)):
+    expire_delivery_timeouts()
     msg = db.get(Message, message_id)
     if not msg:
         # try msg_id lookup
         msg = db.query(Message).filter(Message.msg_id == message_id).first()
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
+    return msg
+
+
+@router.post("/{message_id}/retry", response_model=MessageOut)
+def retry_message(message_id: int, db: Session = Depends(get_db)):
+    """Safely resend a downlink message whose delivery attempt timed out."""
+    expire_delivery_timeouts()
+    msg = db.get(Message, message_id)
+    if not msg:
+        msg = db.query(Message).filter(Message.msg_id == message_id).first()
+    if not msg:
+        raise HTTPException(status_code=404, detail="Message not found")
+    if msg.direction != "downlink":
+        raise HTTPException(status_code=400, detail="Only downlink messages can be retried")
+    if msg.status != "failed":
+        raise HTTPException(status_code=409, detail="Only failed messages can be retried")
+    if msg.user_id is None or msg.target_node is None:
+        raise HTTPException(status_code=400, detail="Message has no route to retry")
+
+    new_msg_id = random.randint(1, 0x7FFFFFFF)
+    now = datetime.now(timezone.utc)
+    updated = (
+        db.query(Message)
+        .filter(Message.id == msg.id, Message.status == "failed")
+        .update(
+            {
+                Message.msg_id: new_msg_id,
+                Message.status: "pending",
+                Message.created_at: now,
+                Message.path: None,
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Only failed messages can be retried")
+    db.flush()
+    db.expire(msg)
+    db.refresh(msg)
+
+    frames = build_downlink_frames(msg)
+    if not frames:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Message has no route to retry")
+    msg.status = "sent" if all(queue_downlink(frame) for frame in frames) else "pending"
+    db.commit()
+    db.refresh(msg)
     return msg
 
 

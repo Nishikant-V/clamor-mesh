@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listMessages, sendMessage, sendVoiceMessage } from '../api/messages'
+import { listMessages, retryMessage, sendMessage, sendVoiceMessage } from '../api/messages'
 import type { PortalMessage } from '../types/message'
 
 const cache = new Map<number, PortalMessage[]>()
@@ -19,6 +19,25 @@ function mergeMessages(existing: PortalMessage[], incoming: PortalMessage[]): Po
   return sortAsc([...byId.values()])
 }
 
+function sameMessage(a: PortalMessage, b: PortalMessage): boolean {
+  return (
+    a.id === b.id &&
+    a.msg_id === b.msg_id &&
+    a.direction === b.direction &&
+    a.status === b.status &&
+    a.text === b.text &&
+    a.created_at === b.created_at &&
+    a.clientState === b.clientState &&
+    a.clientError === b.clientError &&
+    (a.audio?.size_bytes ?? null) === (b.audio?.size_bytes ?? null) &&
+    (a.audio?.duration_ms ?? null) === (b.audio?.duration_ms ?? null)
+  )
+}
+
+function sameMessages(a: PortalMessage[], b: PortalMessage[]): boolean {
+  return a.length === b.length && a.every((message, index) => sameMessage(message, b[index]))
+}
+
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message.trim() ? err.message.trim() : fallback
 }
@@ -33,6 +52,8 @@ export function useConversation(userId: number | null, active: boolean) {
   const [error, setError] = useState<string | null>(null)
   const userIdRef = useRef(userId)
   userIdRef.current = userId
+  const sendingRef = useRef(false)
+  const sendingVoiceRef = useRef(false)
 
   const commit = useCallback((id: number, updater: (current: PortalMessage[]) => PortalMessage[]) => {
     const next = updater(cache.get(id) ?? [])
@@ -50,6 +71,9 @@ export function useConversation(userId: number | null, active: boolean) {
       // so a background poll cannot make a pending bubble disappear.
       const localOnly = cached.filter(message => message.id < 0)
       const next = sortAsc([...remote, ...localOnly])
+      // Polling every few seconds should not re-render the thread when nothing
+      // changed, so keep the existing array (and bubble references) on no-op.
+      if (sameMessages(cached, next)) return
       cache.set(id, next)
       if (userIdRef.current === id) setMessages(next)
     } catch (err) {
@@ -83,9 +107,10 @@ export function useConversation(userId: number | null, active: boolean) {
 
   const send = useCallback(
     async (text: string) => {
-      if (userId == null) return
+      if (userId == null || sendingRef.current) return
       const trimmed = text.trim()
       if (!trimmed) return
+      sendingRef.current = true
       setSending(true)
       setError(null)
       const optimistic: PortalMessage = {
@@ -124,6 +149,7 @@ export function useConversation(userId: number | null, active: boolean) {
         if (userIdRef.current === userId) setError(reason)
         throw err
       } finally {
+        sendingRef.current = false
         setSending(false)
       }
     },
@@ -131,40 +157,78 @@ export function useConversation(userId: number | null, active: boolean) {
   )
 
   const retry = useCallback(
-    async (localId: number) => {
-      if (userId == null || localId >= 0) return
-      const existing = (cache.get(userId) ?? []).find(message => message.id === localId)
-      const trimmed = existing?.text.trim() ?? ''
-      if (!trimmed) return
+    async (messageId: number) => {
+      if (userId == null || sendingRef.current) return
+      const existing = (cache.get(userId) ?? []).find(message => message.id === messageId)
+      if (!existing) return
+
+      if (messageId < 0) {
+        const trimmed = existing.text.trim()
+        if (!trimmed) return
+        sendingRef.current = true
+        setSending(true)
+        setError(null)
+        commit(userId, current =>
+          current.map(message =>
+            message.id === messageId
+              ? { ...message, clientState: 'sending', clientError: undefined }
+              : message,
+          ),
+        )
+        try {
+          const saved = await sendMessage({ user_id: userId, text: trimmed })
+          commit(userId, current =>
+            mergeMessages(
+              current.filter(message => message.id !== messageId),
+              [saved],
+            ),
+          )
+        } catch (err) {
+          const reason = errorMessage(err, 'Failed to send')
+          commit(userId, current =>
+            current.map(message =>
+              message.id === messageId
+                ? { ...message, clientState: 'failed', clientError: reason }
+                : message,
+            ),
+          )
+          if (userIdRef.current === userId) setError(reason)
+          throw err
+        } finally {
+          sendingRef.current = false
+          setSending(false)
+        }
+        return
+      }
+
+      // Server-side delivery failure: retry the persisted message safely.
+      if ((existing.status || '').toLowerCase() !== 'failed') return
+      sendingRef.current = true
       setSending(true)
       setError(null)
       commit(userId, current =>
         current.map(message =>
-          message.id === localId
-            ? { ...message, clientState: 'sending', clientError: undefined }
+          message.id === messageId
+            ? { ...message, status: 'pending', clientState: 'sending', clientError: undefined }
             : message,
         ),
       )
       try {
-        const saved = await sendMessage({ user_id: userId, text: trimmed })
-        commit(userId, current =>
-          mergeMessages(
-            current.filter(message => message.id !== localId),
-            [saved],
-          ),
-        )
+        const saved = await retryMessage(messageId)
+        commit(userId, current => mergeMessages(current, [saved]))
       } catch (err) {
-        const reason = errorMessage(err, 'Failed to send')
+        const reason = errorMessage(err, 'Failed to retry message')
         commit(userId, current =>
           current.map(message =>
-            message.id === localId
-              ? { ...message, clientState: 'failed', clientError: reason }
+            message.id === messageId
+              ? { ...message, status: 'failed', clientState: undefined, clientError: reason }
               : message,
           ),
         )
         if (userIdRef.current === userId) setError(reason)
         throw err
       } finally {
+        sendingRef.current = false
         setSending(false)
       }
     },
@@ -173,7 +237,8 @@ export function useConversation(userId: number | null, active: boolean) {
 
   const sendVoice = useCallback(
     async (audio: Blob, durationMs: number, transport: 'http' | 'mesh' = 'http') => {
-      if (userId == null || !audio.size) return
+      if (userId == null || !audio.size || sendingVoiceRef.current) return
+      sendingVoiceRef.current = true
       setSendingVoice(true)
       setError(null)
       try {
@@ -184,6 +249,7 @@ export function useConversation(userId: number | null, active: boolean) {
         if (userIdRef.current === userId) setError(reason)
         throw err
       } finally {
+        sendingVoiceRef.current = false
         setSendingVoice(false)
       }
     },

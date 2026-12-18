@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base, utcnow
@@ -12,7 +12,7 @@ class Report(Base):
     __table_args__ = (UniqueConstraint("msg_id", name="uq_reports_msg_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    msg_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    msg_id: Mapped[int] = mapped_column(Integer, index=True)
     attempt: Mapped[int] = mapped_column(Integer, default=0)
 
     user_id: Mapped[int] = mapped_column(

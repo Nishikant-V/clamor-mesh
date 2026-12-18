@@ -4,6 +4,7 @@ import IncidentQueue from './components/IncidentQueue'
 import IncidentMap from './components/IncidentMap'
 import NavRail, { type AppView } from './components/NavRail'
 import MessagesView from './views/MessagesView'
+import NetworkIntelligenceView from './views/NetworkIntelligenceView'
 import AgentCursor from './components/AgentCursor'
 import DispatchDock from './components/DispatchDock'
 import { useLivePortal } from './hooks/useLivePortal'
@@ -433,7 +434,7 @@ function App() {
           onThemeChange={setTheme}
         />
         <main
-          className={`dashboard-content ${view === 'messages' ? 'messages-mode' : ''}`}
+          className={`dashboard-content ${view === 'messages' ? 'messages-mode' : view === 'network' ? 'network-mode' : ''}`}
           inert={agentMode ? true : undefined}
         >
           {view === 'home' ? (
@@ -492,7 +493,7 @@ function App() {
                 </aside>
               ) : null}
             </div>
-          ) : (
+          ) : view === 'messages' ? (
             <MessagesView
               incidents={openIncidents}
               conversations={conversations}
@@ -504,6 +505,8 @@ function App() {
               onClearSelection={() => setMessagesUserId(null)}
               composeText={agentCompose}
             />
+          ) : (
+            <NetworkIntelligenceView />
           )}
         </main>
       </div>

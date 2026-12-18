@@ -222,7 +222,7 @@ static bool handleRx(RxItem &item) {
   if (!isValid(p)) return false;
   if (p.last_hop == NODE_ID) return false;
   if (!isNeighbor(p.last_hop)) return false;  // filter BEFORE dedup, or a non-neighbor copy would "use up" the id
-  learnNeighbor(p.last_hop, item.mac);
+  learnNeighbor(p.last_hop, item.mac, item.rssi);
   if (p.type == PKT_HEARTBEAT && p.origin == GATEWAY_ID) return false;  // gateway hello: only there to learn its MAC
   if (p.origin == NODE_ID) return false;
   if (alreadySeen(p)) return false;
@@ -259,23 +259,25 @@ static bool handleRx(RxItem &item) {
   }
 
   // A responder message for phones on this node: keep it for the page to show.
-  // The gateway sends each message a few times; only the first copy is kept.
+  // The gateway sends each message a few times (attempt 0..MESSAGE_SENDS-1);
+  // only the first copy is kept and alerted, but every copy is ACKed so a lost
+  // ACK can be recovered by the gateway's bounded retry burst.
   if (p.type == PKT_MESSAGE && (p.target == NODE_ID || p.target == TARGET_ALL)) {
     if (!isSosAlertSeen(p.msg_id)) {
       markSosAlertSeen(p.msg_id);
-      if (!findChat(p.msg_id, false)) {
-        addChat(p.user_id, p.msg_id, p.ref_id, false, p.location, p.message);
-        Serial.printf("[msg] %08X for user %u from \"%s\": %s\n", p.msg_id, p.user_id, p.location, p.message);
-      }
       triggerSosAlert(true);
-      // Send delivery confirmation back to gateway for this downlink message.
-      Packet mack = newPacket(PKT_MSG_ACK);
-      mack.ref_id = p.msg_id;
-      mack.user_id = p.user_id;
-      mack.category = 1;  // stage: 1 = node_received
-      transmit(mack);
-      Serial.printf("[msg_ack] sent for %08X\n", p.msg_id);
     }
+    if (!findChat(p.msg_id, false)) {
+      addChat(p.user_id, p.msg_id, p.ref_id, false, p.location, p.message);
+      Serial.printf("[msg] %08X for user %u from \"%s\": %s\n", p.msg_id, p.user_id, p.location, p.message);
+    }
+    // Send delivery confirmation back to gateway for this downlink message.
+    Packet mack = newPacket(PKT_MSG_ACK);
+    mack.ref_id = p.msg_id;
+    mack.user_id = p.user_id;
+    mack.category = 1;  // stage: 1 = node_received
+    transmit(mack);
+    Serial.printf("[msg_ack] sent for %08X attempt %u\n", p.msg_id, p.attempt);
     if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
   }
 
@@ -336,6 +338,40 @@ static void forward(const Packet &p) {
   Serial.printf("[fwd] %s id=%08X ttl=%u\n", typeName(p.type), p.msg_id, p.ttl);
 }
 
+// Heartbeat telemetry reuses fields that reports use for other purposes. The
+// packet struct/version is unchanged, so older gateways simply ignore them.
+// Layout mirrors src/gateway/backend_codec.h bkEncodeHeartbeat().
+#define HEARTBEAT_ROLE_ACCESS 2
+#define HEARTBEAT_BATTERY_UNKNOWN 255
+#define MAX_HEARTBEAT_NEIGHBORS 16
+
+static uint8_t fillHeartbeatNeighbors(Packet &hb) {
+  uint8_t count = 0;
+  uint32_t now = millis();
+  portENTER_CRITICAL(&liveLock);
+  for (const LiveNeighbor &n : live) {
+    if (!n.used || (uint32_t)(now - n.lastHeard) > NEIGHBOR_TIMEOUT_MS) continue;
+    if (n.id < 1 || n.id > 254 || n.id == NODE_ID) continue;  // backend Neighbor.id is 1..254
+    if (count >= MAX_HEARTBEAT_NEIGHBORS) break;
+    hb.location[count * 2] = (char)n.id;
+    hb.location[count * 2 + 1] = (char)n.rssi;
+    count++;
+  }
+  portEXIT_CRITICAL(&liveLock);
+  return count;
+}
+
+static void buildHeartbeatTelemetry(Packet &hb) {
+  hb.category = HEARTBEAT_ROLE_ACCESS;
+  uint8_t clients = (uint8_t)WiFi.softAPgetStationNum();
+  hb.people = clients;
+  hb.ref_id = millis() / 1000;
+  hb.user_id = meshTxCount.load(std::memory_order_relaxed);
+  hb.accuracy_m = meshRxCount.load(std::memory_order_relaxed);
+  hb.target = HEARTBEAT_BATTERY_UNKNOWN;
+  hb.has_gps = fillHeartbeatNeighbors(hb);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(200);
@@ -369,6 +405,7 @@ void loop() {
   if (millis() - lastHeartbeat >= HEARTBEAT_MS) {
     lastHeartbeat = millis();
     Packet hb = newPacket(PKT_HEARTBEAT);
+    buildHeartbeatTelemetry(hb);
     transmit(hb);
   }
   xSemaphoreGive(lock);

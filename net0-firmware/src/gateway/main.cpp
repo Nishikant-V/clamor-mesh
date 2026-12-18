@@ -220,7 +220,7 @@ static void handleRx(RxItem &item) {
   if (!isValid(p)) return;
   if (p.last_hop == NODE_ID) return;
   if (!isNeighbor(p.last_hop)) return;
-  learnNeighbor(p.last_hop, item.mac);
+  learnNeighbor(p.last_hop, item.mac, item.rssi);
   lastMeshRx = millis() | 1;
   if (p.type == PKT_ACK || p.type == PKT_MESSAGE || p.origin == NODE_ID) return;  // our own packets echoing back
   // Each retry (new attempt) is a new copy. If we already know the backend saved

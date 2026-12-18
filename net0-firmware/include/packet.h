@@ -10,6 +10,9 @@
 // so a type means the same thing on the mesh and over Bluetooth.
 #define PKT_REPORT     1
 #define PKT_USER_REPLY 2      // phone -> responders: follow-up text (retried until ACKed, like a report)
+// Heartbeat telemetry (backend_codec.h maps these; no struct change):
+// category=role, people=clients, ref_id=uptime_s, user_id=tx, accuracy_m=rx,
+// target=battery (255 unknown), has_gps=neighbour_count, location=[id,int8 rssi]*
 #define PKT_HEARTBEAT  3
 #define PKT_ACK        4      // gateway -> origin node: "report ref_id was saved"
 #define PKT_MESSAGE    5      // responders -> phone: text from the portal (gateway floods it)
