@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import Base
-from models import Message, Node, Report, User  # noqa: F401 ensure models are imported
+from models import Assignment, Message, Node, Report, Responder, User  # noqa: F401 ensure models are imported
 
 target_metadata = Base.metadata
 

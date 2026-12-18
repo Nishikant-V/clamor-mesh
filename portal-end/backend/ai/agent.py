@@ -11,7 +11,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ai.cluster import load_clusters
-from ai.llm import call_llm, gemini_configured, parse_llm_json
+from ai.llm import call_llm, gemini_configured, llm_in_cooldown, parse_llm_json
 from ai import prompts as prompt_store
 from ai.process import apply_result_to_report, process_packet
 from models.message import Message
@@ -54,6 +54,8 @@ def ensure_report_ai(db: Session, *, limit: int = 40) -> int:
     if not gemini_configured():
         logger.warning("Skipping report AI triage; GEMINI_API_KEY is not set")
         return 0
+    if llm_in_cooldown():
+        return 0
 
     changed = 0
     for report in pending:
@@ -70,6 +72,8 @@ def ensure_report_ai(db: Session, *, limit: int = 40) -> int:
         }
         result = process_packet(data)
         if result.status != "ok":
+            if llm_in_cooldown():
+                break
             continue
         apply_result_to_report(report, result)
         changed += 1

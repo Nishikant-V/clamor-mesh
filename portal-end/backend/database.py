@@ -1,6 +1,7 @@
 
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -10,7 +11,13 @@ def utcnow() -> datetime:
     """Single source-of-truth UTC timestamp used by all models."""
     return datetime.now(timezone.utc)
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./portal.db")
+# Default to the SQLite file that sits next to this module, regardless of the
+# process working directory (so `uvicorn` from the repo root and `fastapi dev`
+# from backend/ both use the same local database). An explicit DATABASE_URL
+# still takes precedence for tests or PostgreSQL deployments.
+_BACKEND_DIR = Path(__file__).resolve().parent
+_DEFAULT_SQLITE_URL = f"sqlite:///{(_BACKEND_DIR / 'portal.db').as_posix()}"
+DATABASE_URL = os.getenv("DATABASE_URL", _DEFAULT_SQLITE_URL)
 
 # Normalize PostgreSQL URLs for psycopg (v3)
 if DATABASE_URL.startswith("postgres://"):

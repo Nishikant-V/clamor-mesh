@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listNodes } from '../api/nodes'
 import { listReports, updateReport } from '../api/reports'
+import { listResponders } from '../api/responders'
 import type { Incident, IncidentStatus } from '../types/incident'
 import type { NetworkNode } from '../types/network'
+import type { ResponderProfile } from '../types/responder'
 import { reportToIncident, toNetworkNode } from '../utils/fromReport'
 
 const POLL_MS = 4000
@@ -17,6 +19,7 @@ function explain(error: unknown): string {
 export function useLivePortal() {
   const [incidents, setIncidents] = useState<Incident[]>([])
   const [nodes, setNodes] = useState<NetworkNode[]>([])
+  const [responders, setResponders] = useState<ResponderProfile[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [link, setLink] = useState<PortalLink>('connecting')
@@ -52,13 +55,18 @@ export function useLivePortal() {
     const token = ++seq.current
     if (!silent) setLoading(true)
     try {
-      const [reports, nodeRows] = await Promise.all([listReports(), listNodes()])
+      const [reports, nodeRows, responderRows] = await Promise.all([
+        listReports(),
+        listNodes(),
+        listResponders(),
+      ])
       if (token !== seq.current) return
       const roles = new Map(nodeRows.map(node => [node.node_id, node.role ?? 0]))
       const next = applyOverrides(reports.map(report => reportToIncident(report, roles)))
       incidentsRef.current = next
       setIncidents(next)
       setNodes(nodeRows.map(toNetworkNode))
+      setResponders(responderRows)
       setError(null)
       setLink('live')
     } catch (err) {
@@ -120,5 +128,5 @@ export function useLivePortal() {
     }
   }, [refresh])
 
-  return { incidents, nodes, loading, error, link, acknowledge, resolveReports, refresh }
+  return { incidents, nodes, responders, loading, error, link, acknowledge, resolveReports, refresh }
 }

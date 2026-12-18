@@ -15,6 +15,7 @@ from models.message import Message as MessageRow, VoiceMessage
 from models.node import Node
 from models.report import Report as ReportRow
 from models.user import upsert_user
+from network_monitor import record_network_event
 from packets.packet_codec import encode_downlink, frame_packet
 from packets.serial_schema import (
     Ack, AudioChunk, AudioMeta, Heartbeat, MsgAck, Report, UserReply,
@@ -46,6 +47,25 @@ def _record_packet(direction: str, pkt_type: str, msg_id: int | None, origin: in
 
 def get_recent_packets(limit: int = 50) -> list[dict]:
     return list(_packet_log)[: max(1, min(limit, 100))]
+
+
+def get_packet_stats() -> dict:
+    """Summarize recent packet activity without implying delivery success."""
+    recent = list(_packet_log)
+    by_type: dict[str, int] = {}
+    by_direction: dict[str, int] = {}
+    for entry in recent:
+        pkt_type = str(entry.get("type", "unknown"))
+        direction = str(entry.get("direction", "unknown"))
+        by_type[pkt_type] = by_type.get(pkt_type, 0) + 1
+        by_direction[direction] = by_direction.get(direction, 0) + 1
+    return {
+        "recent_total": len(recent),
+        "window_capacity": _packet_log.maxlen or 0,
+        "uplink": by_direction.get("uplink", 0),
+        "downlink": by_direction.get("downlink", 0),
+        "by_type": by_type,
+    }
 
 
 # -- public --
@@ -125,6 +145,18 @@ def mark_stale_nodes_offline() -> int:
 
         for node in stale:
             node.status = "offline"
+            record_network_event(
+                db,
+                "node_offline",
+                "node",
+                f"Node {node.node_id} went offline (heartbeat timeout)",
+                node_id=node.node_id,
+                details={
+                    "reason": "heartbeat_timeout",
+                    "timeout_s": HEARTBEAT_TIMEOUT_S,
+                    "last_seen": node.last_seen.isoformat() if node.last_seen else None,
+                },
+            )
 
         db.commit()
 
@@ -171,12 +203,23 @@ def _handle_heartbeat(db: Session, pkt: Heartbeat) -> None:
         )
 
         db.add(node)
+        record_network_event(
+            db,
+            "node_online",
+            "node",
+            f"Node {pkt.node} came online",
+            node_id=pkt.node,
+            details={"role": int(pkt.role), "first_seen": True},
+        )
 
         logger.info(
             f"Node {pkt.node} online (new)"
         )
+        _record_packet("uplink", "heartbeat", None, pkt.node, "received")
 
         return
+
+    was_online = node.status == "online"
 
     node.role = int(pkt.role)
     node.status = "online"
@@ -188,6 +231,16 @@ def _handle_heartbeat(db: Session, pkt: Heartbeat) -> None:
     node.battery = pkt.battery
     node.neighbors = neighbors
     node.last_seen = utcnow()
+
+    if not was_online:
+        record_network_event(
+            db,
+            "node_reconnected",
+            "node",
+            f"Node {pkt.node} reconnected",
+            node_id=pkt.node,
+            details={"role": int(pkt.role), "previous_status": "offline"},
+        )
 
     logger.info(
         f"Node {pkt.node} heartbeat"

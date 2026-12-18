@@ -4,11 +4,13 @@ import type { Feature, FeatureCollection } from 'geojson'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.heat'
 import type { AiResponder, Incident } from '../types/incident'
+import type { ResponderProfile, RouteCoordinate } from '../types/responder'
 import { emergencyIconHtml } from './EmergencyIcon'
 import { AI_RESPONDERS, RESPONDER_COLOR, RESPONDER_LABEL, RESPONDER_SHORT } from '../utils/responders'
 import { buildStreetGraph, routeDispatch, type StreetGraph } from '../utils/streetRoute'
 import { incidentCoordinates } from '../utils/location'
 import {
+  CARTO_TILES_ENABLED,
   DEFAULT_MAP_CENTER,
   DEFAULT_MAP_ZOOM,
   MAX_MAP_ZOOM,
@@ -40,6 +42,13 @@ interface Props {
   dispatchFocus?: { id: string; token: number } | null
   /** Cumulative street-route arrival minutes for the current dispatch stops. */
   onDispatchEtas?: (etas: Record<string, number>) => void
+  responders?: ResponderProfile[]
+  recommendedResponderIds?: number[]
+  selectedResponderId?: number | null
+  assignmentRoute?: RouteCoordinate[] | null
+  /** Changes when the map should fit the emergency plus relevant responders/route. */
+  responderFitKey?: string
+  onSelectResponder?: (responderId: number) => void
 }
 
 interface IncidentCluster {
@@ -118,6 +127,38 @@ function asPriorityLevel(priority: number | null): PriorityLevel {
 function coordinates(incident: Incident): L.LatLngTuple | null {
   const point = incidentCoordinates(incident)
   return point ? [point[0], point[1]] : null
+}
+
+function responderPoint(responder: ResponderProfile): L.LatLngTuple | null {
+  const { lat, lon } = responder
+  if (lat == null || lon == null) return null
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  return [lat, lon]
+}
+
+const RESPONDER_SPECIALISATION_LABELS: Record<string, string> = {
+  medical_ems: 'Medical / EMS',
+  fire_rescue: 'Fire / Rescue',
+  law_enforcement: 'Law Enforcement',
+  technical_sar: 'Technical SAR',
+  humanitarian_care: 'Humanitarian Care',
+  coast_guard: 'Coast Guard',
+}
+
+const ASSIGNMENT_ROUTE_COLORS: Record<MapTheme, { casing: string; line: string }> = {
+  dark: { casing: '#0a3527', line: '#46e39f' },
+  light: { casing: '#0b4f38', line: '#0f9d63' },
+}
+
+function responderDivIcon(button: HTMLButtonElement): L.DivIcon {
+  const size = 30
+  return L.divIcon({
+    className: 'responder-pin-host',
+    html: button,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  })
 }
 
 function distanceMeters(left: L.LatLngTuple, right: L.LatLngTuple): number {
@@ -947,6 +988,12 @@ export default function IncidentMap({
   highlightedDispatchId = null,
   dispatchFocus = null,
   onDispatchEtas,
+  responders = [],
+  recommendedResponderIds = [],
+  selectedResponderId = null,
+  assignmentRoute = null,
+  responderFitKey = '',
+  onSelectResponder,
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -954,12 +1001,18 @@ export default function IncidentMap({
   const tileLayersRef = useRef<Partial<Record<MapTheme, L.TileLayer>>>({})
   const tilePrefetchTimerRef = useRef<number | null>(null)
   const tileThemeRef = useRef<MapTheme | null>(null)
+  const tilesDisabledRef = useRef(!CARTO_TILES_ENABLED)
+  const tileErrorCountRef = useRef(0)
   const overlayLayerRef = useRef<L.GeoJSON | null>(null)
   const themeRef = useRef(theme)
   const markersRef = useRef<Map<string, { marker: L.Marker; button: HTMLButtonElement }>>(new Map())
   const layerRef = useRef<L.LayerGroup | null>(null)
   const clusterLayerRef = useRef<L.LayerGroup | null>(null)
   const routeLayerRef = useRef<L.LayerGroup | null>(null)
+  const assignmentRouteLayerRef = useRef<L.LayerGroup | null>(null)
+  const responderLayerRef = useRef<L.LayerGroup | null>(null)
+  const responderMarkersRef = useRef<Map<number, { marker: L.Marker; button: HTMLButtonElement }>>(new Map())
+  const responderFitKeyRef = useRef<string | null>(null)
   const deviceLayerRef = useRef<L.LayerGroup | null>(null)
   const deviceMarkerRef = useRef<L.Marker | null>(null)
   const routeSignatureRef = useRef('')
@@ -982,10 +1035,13 @@ export default function IncidentMap({
   const clusterFitTokenRef = useRef(0)
   const didFit = useRef(readStoredMapView() != null)
   const [mapError, setMapError] = useState(false)
+  const [tilesUnavailable, setTilesUnavailable] = useState(!CARTO_TILES_ENABLED)
   const [streetGraph, setStreetGraph] = useState<StreetGraph | null>(null)
   const syncMapChromeRef = useRef<(map: L.Map, opts?: { syncHeat?: boolean }) => void>(() => {})
   const onDispatchEtasRef = useRef(onDispatchEtas)
   onDispatchEtasRef.current = onDispatchEtas
+  const onSelectResponderRef = useRef(onSelectResponder)
+  onSelectResponderRef.current = onSelectResponder
 
   selectRef.current = onSelectIncident
   clearSelectRef.current = onClearSelection
@@ -1055,6 +1111,27 @@ export default function IncidentMap({
     }
   }
 
+  function disableTiles(map: L.Map) {
+    if (tilesDisabledRef.current || mapRef.current !== map) return
+    tilesDisabledRef.current = true
+    if (tilePrefetchTimerRef.current != null) {
+      window.clearTimeout(tilePrefetchTimerRef.current)
+      tilePrefetchTimerRef.current = null
+    }
+    for (const layer of Object.values(tileLayersRef.current)) {
+      if (!layer) continue
+      try {
+        map.removeLayer(layer)
+      } catch {
+        // The map may already be tearing down; removing the layer is best-effort.
+      }
+    }
+    tileLayersRef.current = {}
+    tileLayerRef.current = null
+    tileErrorCountRef.current = 0
+    setTilesUnavailable(true)
+  }
+
   /**
    * Keep one Leaflet tile layer per basemap style. The inactive style loads
    * hidden in the background so switching themes only toggles visibility:
@@ -1073,6 +1150,17 @@ export default function IncidentMap({
       attribution: '',
       subdomains: style.subdomains,
       maxZoom: style.maxZoom,
+    })
+    layer.on('tileerror', () => {
+      if (tilesDisabledRef.current) return
+      tileErrorCountRef.current += 1
+      const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+      // Missing/blocked tiles must never block markers or the incident list;
+      // drop the raster layer and keep showing local map data.
+      if (browserOffline || tileErrorCountRef.current >= 8) disableTiles(map)
+    })
+    layer.on('tileload', () => {
+      tileErrorCountRef.current = 0
     })
     layer.addTo(map)
     const container = layer.getContainer()
@@ -1135,24 +1223,54 @@ export default function IncidentMap({
     }
     map.on('moveend', onMoveEnd)
 
-    const initialTheme = themeRef.current
-    tileThemeRef.current = initialTheme
-    const initialLayer = ensureTileLayer(map, initialTheme, true)
-    tileLayerRef.current = initialLayer
-    // Warm the alternate basemap once the active map has settled. A short
-    // timeout after `load` keeps initial map rendering fast; the fallback
-    // timer covers a slow or interrupted tile batch.
-    const warmAlternateTheme = () => {
-      if (tilePrefetchTimerRef.current != null) return
-      tilePrefetchTimerRef.current = window.setTimeout(() => {
-        tilePrefetchTimerRef.current = null
-        if (mapRef.current !== map) return
-        const alternate: MapTheme = tileThemeRef.current === 'dark' ? 'light' : 'dark'
-        if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
-      }, 200)
+    const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+    let prefetchFallback: number | null = null
+    if (CARTO_TILES_ENABLED && !browserOffline) {
+      tilesDisabledRef.current = false
+      tileErrorCountRef.current = 0
+      setTilesUnavailable(false)
+      const initialTheme = themeRef.current
+      tileThemeRef.current = initialTheme
+      const initialLayer = ensureTileLayer(map, initialTheme, true)
+      tileLayerRef.current = initialLayer
+      // Warm the alternate basemap once the active map has settled. A short
+      // timeout after `load` keeps initial map rendering fast; the fallback
+      // timer covers a slow or interrupted tile batch.
+      const warmAlternateTheme = () => {
+        if (tilesDisabledRef.current || mapRef.current !== map) return
+        if (tilePrefetchTimerRef.current != null) return
+        tilePrefetchTimerRef.current = window.setTimeout(() => {
+          tilePrefetchTimerRef.current = null
+          if (tilesDisabledRef.current || mapRef.current !== map) return
+          const alternate: MapTheme = tileThemeRef.current === 'dark' ? 'light' : 'dark'
+          if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
+        }, 200)
+      }
+      initialLayer.once('load', warmAlternateTheme)
+      prefetchFallback = window.setTimeout(warmAlternateTheme, 1400)
+    } else {
+      tilesDisabledRef.current = true
+      tileThemeRef.current = themeRef.current
+      setTilesUnavailable(true)
     }
-    initialLayer.once('load', warmAlternateTheme)
-    const prefetchFallback = window.setTimeout(warmAlternateTheme, 1400)
+    const onBrowserOffline = () => disableTiles(map)
+    const onBrowserOnline = () => {
+      if (!CARTO_TILES_ENABLED || !tilesDisabledRef.current || mapRef.current !== map) return
+      tilesDisabledRef.current = false
+      tileErrorCountRef.current = 0
+      setTilesUnavailable(false)
+      const activeTheme = themeRef.current
+      tileThemeRef.current = activeTheme
+      const layer = ensureTileLayer(map, activeTheme, true)
+      tileLayerRef.current = layer
+      layer.once('load', () => {
+        if (tilesDisabledRef.current || mapRef.current !== map) return
+        const alternate: MapTheme = activeTheme === 'dark' ? 'light' : 'dark'
+        if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
+      })
+    }
+    window.addEventListener('offline', onBrowserOffline)
+    window.addEventListener('online', onBrowserOnline)
 
     clusterLayerRef.current = L.layerGroup().addTo(map)
     patchLeafletHeatZoomAnimation()
@@ -1186,6 +1304,8 @@ export default function IncidentMap({
     })
     // Route under the pins; the portal marker sits above both.
     routeLayerRef.current = L.layerGroup().addTo(map)
+    assignmentRouteLayerRef.current = L.layerGroup().addTo(map)
+    responderLayerRef.current = L.layerGroup().addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     deviceLayerRef.current = L.layerGroup().addTo(map)
 
@@ -1240,7 +1360,9 @@ export default function IncidentMap({
     return () => {
       controller.abort()
       observer.disconnect()
-      window.clearTimeout(prefetchFallback)
+      window.removeEventListener('offline', onBrowserOffline)
+      window.removeEventListener('online', onBrowserOnline)
+      if (prefetchFallback != null) window.clearTimeout(prefetchFallback)
       if (tilePrefetchTimerRef.current != null) {
         window.clearTimeout(tilePrefetchTimerRef.current)
         tilePrefetchTimerRef.current = null
@@ -1255,6 +1377,10 @@ export default function IncidentMap({
       overlayLayerRef.current = null
       layerRef.current = null
       routeLayerRef.current = null
+      assignmentRouteLayerRef.current = null
+      responderLayerRef.current = null
+      responderMarkersRef.current.clear()
+      responderFitKeyRef.current = null
       deviceLayerRef.current = null
       deviceMarkerRef.current = null
       clusterLayerRef.current = null
@@ -1275,17 +1401,15 @@ export default function IncidentMap({
   useLayoutEffect(() => {
     themeRef.current = theme
     const map = mapRef.current
-    if (tileThemeRef.current !== theme) {
+    if (map && !tilesDisabledRef.current && tileThemeRef.current !== theme) {
       const previousTheme = tileThemeRef.current
       tileThemeRef.current = theme
-      if (map) {
-        const nextLayer = ensureTileLayer(map, theme, true)
-        if (previousTheme) {
-          const previousLayer = tileLayersRef.current[previousTheme]
-          if (previousLayer && previousLayer !== nextLayer) setTileLayerVisible(previousLayer, false)
-        }
-        tileLayerRef.current = nextLayer
+      const nextLayer = ensureTileLayer(map, theme, true)
+      if (previousTheme) {
+        const previousLayer = tileLayersRef.current[previousTheme]
+        if (previousLayer && previousLayer !== nextLayer) setTileLayerVisible(previousLayer, false)
       }
+      tileLayerRef.current = nextLayer
     }
     overlayLayerRef.current?.setStyle(feature => overlayStyle(feature, theme))
   }, [theme])
@@ -1496,6 +1620,119 @@ export default function IncidentMap({
     })
   }, [incidents])
 
+  const recommendedResponderKey = recommendedResponderIds.join(',')
+
+  // Blue available responder markers and green recommended/selected markers.
+  useEffect(() => {
+    const layer = responderLayerRef.current
+    if (!layer) return
+    const recommended = new Set<number>()
+    for (const part of recommendedResponderKey.split(',')) {
+      const id = Number(part)
+      if (part && Number.isFinite(id)) recommended.add(id)
+    }
+    if (selectedResponderId != null) recommended.add(selectedResponderId)
+
+    const visible: ResponderProfile[] = []
+    for (const responder of responders) {
+      if (!responderPoint(responder)) continue
+      const focused = recommended.has(responder.id)
+      const available = responder.availability === 'AVAILABLE' && !responder.gps_stale
+      if (!focused && !available) continue
+      visible.push(responder)
+    }
+
+    const visibleIds = new Set(visible.map(responder => responder.id))
+    for (const [id, entry] of responderMarkersRef.current) {
+      if (visibleIds.has(id)) continue
+      layer.removeLayer(entry.marker)
+      responderMarkersRef.current.delete(id)
+    }
+
+    for (const responder of visible) {
+      const point = responderPoint(responder)
+      if (!point) continue
+      const isRecommended = recommended.has(responder.id)
+      const isSelected = selectedResponderId === responder.id
+      const classes =
+        `responder-pin ${isRecommended ? 'recommended' : 'available'} ${isSelected ? 'selected' : ''}`.trim()
+      const specialisation =
+        RESPONDER_SPECIALISATION_LABELS[responder.specialisation] ?? responder.specialisation
+      const title = `${responder.name} · ${specialisation} · ${responder.availability}`
+      const initial = responder.name.trim().charAt(0).toUpperCase() || 'R'
+      const existing = responderMarkersRef.current.get(responder.id)
+      if (existing) {
+        const current = existing.marker.getLatLng()
+        if (current.lat !== point[0] || current.lng !== point[1]) {
+          existing.marker.setLatLng(point)
+        }
+        existing.button.className = classes
+        existing.button.title = title
+        existing.button.setAttribute('aria-label', title)
+        existing.button.textContent = initial
+        existing.button.onclick = event => {
+          event.stopPropagation()
+          if (isRecommended) onSelectResponderRef.current?.(responder.id)
+        }
+        existing.marker.setZIndexOffset(isSelected ? 700 : isRecommended ? 500 : 150)
+        continue
+      }
+
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = classes
+      button.title = title
+      button.setAttribute('aria-label', title)
+      button.textContent = initial
+      button.onclick = event => {
+        event.stopPropagation()
+        if (isRecommended) onSelectResponderRef.current?.(responder.id)
+      }
+      const marker = L.marker(point, {
+        icon: responderDivIcon(button),
+        keyboard: false,
+        zIndexOffset: isSelected ? 700 : isRecommended ? 500 : 150,
+      }).addTo(layer)
+      marker.getElement()?.addEventListener('click', event => event.stopPropagation())
+      responderMarkersRef.current.set(responder.id, { marker, button })
+    }
+  }, [responders, recommendedResponderKey, selectedResponderId])
+
+  // Selected/previewed and saved actual OSRM road-route geometry.
+  useEffect(() => {
+    const layer = assignmentRouteLayerRef.current
+    if (!layer) return
+    layer.clearLayers()
+    if (!assignmentRoute || assignmentRoute.length < 2) return
+    const path: L.LatLngTuple[] = []
+    for (const point of assignmentRoute) {
+      if (!Array.isArray(point) || point.length < 2) continue
+      const lat = point[0]
+      const lon = point[1]
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+      if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue
+      path.push([lat, lon])
+    }
+    if (path.length < 2) return
+    const colors = ASSIGNMENT_ROUTE_COLORS[theme]
+    L.polyline(path, {
+      color: colors.casing,
+      weight: 8,
+      opacity: theme === 'dark' ? 0.55 : 0.4,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(layer)
+    L.polyline(path, {
+      color: colors.line,
+      weight: 4,
+      opacity: 0.95,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(layer)
+  }, [assignmentRoute, theme])
+
   // Selection highlight only — no marker teardown.
   useEffect(() => {
     const order = new Map(dispatchOrder.map((id, index) => [id, index + 1]))
@@ -1619,6 +1856,51 @@ export default function IncidentMap({
     })
   }
 
+  // Auto-fit the selected emergency with recommended/assigned responders and route.
+  useEffect(() => {
+    if (!responderFitKey) {
+      responderFitKeyRef.current = null
+      return
+    }
+    if (responderFitKeyRef.current === responderFitKey) return
+    const map = mapRef.current
+    if (!map) return
+    const points: L.LatLngTuple[] = []
+    const incident = incidents.find(item => item.id === selectedId)
+    if (incident) {
+      const point = coordinates(incident)
+      if (point) points.push(point)
+    }
+    const relevant = new Set<number>(recommendedResponderIds)
+    if (selectedResponderId != null) relevant.add(selectedResponderId)
+    for (const responder of responders) {
+      if (!relevant.has(responder.id)) continue
+      const point = responderPoint(responder)
+      if (point) points.push(point)
+    }
+    if (assignmentRoute) {
+      for (const point of assignmentRoute) {
+        if (!Array.isArray(point) || point.length < 2) continue
+        const lat = point[0]
+        const lon = point[1]
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue
+        points.push([lat, lon])
+      }
+    }
+    if (!points.length) return
+    responderFitKeyRef.current = responderFitKey
+    window.requestAnimationFrame(() => fitCoordinates(points))
+  }, [
+    responderFitKey,
+    incidents,
+    selectedId,
+    recommendedResponderIds,
+    selectedResponderId,
+    responders,
+    assignmentRoute,
+  ])
+
   function fitIncidents() {
     fitCoordinates(
       incidents.flatMap(incident => {
@@ -1652,6 +1934,20 @@ export default function IncidentMap({
         role="application"
         aria-label="Interactive incident map. Drag to pan and scroll to zoom."
       />
+      <div className="map-legend" aria-label="Map legend">
+        <span>
+          <i className="map-legend-dot emergency" aria-hidden /> Emergency
+        </span>
+        <span>
+          <i className="map-legend-dot available" aria-hidden /> Available responder
+        </span>
+        <span>
+          <i className="map-legend-dot recommended" aria-hidden /> Recommended
+        </span>
+        <span>
+          <i className="map-legend-line" aria-hidden /> Road route
+        </span>
+      </div>
       <div className="map-toolbar" role="group" aria-label="Map controls">
         <button
           type="button"
@@ -1686,7 +1982,13 @@ export default function IncidentMap({
           {missingLocationCount === 1 ? ' is' : ' are'} listed only.
         </p>
       )}
-      {mapError && <p className="geo-warning">Local map could not load. Emergency markers remain available.</p>}
+      {(mapError || tilesUnavailable) && (
+        <p className="geo-warning">
+          {mapError
+            ? 'Local map could not load. Emergency markers remain available.'
+            : 'Street tiles unavailable. Emergency markers and coordinates remain available.'}
+        </p>
+      )}
     </section>
   )
 }

@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ai import prompts as prompt_store
-from ai.llm import call_llm, gemini_configured, last_llm_error, parse_llm_json
+from ai.llm import call_llm, gemini_configured, last_llm_error, llm_in_cooldown, parse_llm_json
 from models.report import Report
 from packets.serial_schema import Category
 
@@ -261,6 +261,9 @@ def _clusters_from_neighborhoods(
 
 def _ai_identify_clusters(neighborhoods: list[list[Report]]) -> list[dict[str, Any]] | None:
     """Ask Gemini which reports inside each proximity group are one incident."""
+    if llm_in_cooldown():
+        logger.debug("Skipping Gemini cluster identification during offline cooldown")
+        return None
     reports = [report for group in neighborhoods for report in group]
     prompt = prompt_store.render(
         "report_cluster",
@@ -322,6 +325,8 @@ def _pending_summaries(
 def _request_summaries(
     pending: list[tuple[dict[str, Any], list[Report]]],
 ) -> dict[frozenset[int], dict[str, Any]]:
+    if llm_in_cooldown():
+        return {}
     payload = [
         {
             "report_ids": [report.id for report in members],
@@ -378,9 +383,15 @@ def _summarize_with_ai(clusters: list[dict[str, Any]], by_id: dict[int, Report])
         for cluster, members in pending:
             _keep_existing_summary(cluster, members)
         return False
+    if llm_in_cooldown():
+        for cluster, members in pending:
+            _keep_existing_summary(cluster, members)
+        return False
 
     for attempt in range(1, _SUMMARY_ATTEMPTS + 1):
         if attempt > 1:
+            if llm_in_cooldown():
+                break
             time.sleep(1.5 * (attempt - 1))
         filled = _request_summaries(pending)
         still: list[tuple[dict[str, Any], list[Report]]] = []
@@ -402,7 +413,7 @@ def _summarize_with_ai(clusters: list[dict[str, Any]], by_id: dict[int, Report])
         pending = still
         if not pending:
             return True
-        if last_llm_error() and "API key" in (last_llm_error() or ""):
+        if llm_in_cooldown() or (last_llm_error() and "API key" in (last_llm_error() or "")):
             break
 
     for cluster, members in pending:
@@ -618,7 +629,11 @@ def cluster_reports(db: Session) -> dict[str, list[Report]]:
     applied = _apply_groups(db, reports, clusters)
     if complete:
         _reset_summary_retries()
-    elif gemini_configured() and "API key" not in (last_llm_error() or ""):
+    elif (
+        gemini_configured()
+        and not llm_in_cooldown()
+        and "API key" not in (last_llm_error() or "")
+    ):
         _schedule_summary_retry()
     return applied
 

@@ -6,6 +6,9 @@ import { formatClock, formatRelativeTime } from '../utils/relativeTime'
 import { incidentCoordinates, incidentPlace, hasIncidentLocation } from '../utils/location'
 import EmergencyIcon from './EmergencyIcon'
 import PriorityMeter from './PriorityMeter'
+import ResponderAssignment, {
+  type ResponderAssignmentController,
+} from './ResponderAssignment'
 import ResponderPills from './ResponderPills'
 
 function needLabel(name: string): string {
@@ -28,11 +31,13 @@ export default function IncidentDetails({
   inDispatch = false,
   onAcknowledge,
   onToggleDispatch,
+  responderAssignment,
 }: {
   incident: Incident
   inDispatch?: boolean
   onAcknowledge: (id: string) => void
   onToggleDispatch?: (id: string) => void
+  responderAssignment?: ResponderAssignmentController
 }) {
   const now = useNow()
   const reported = formatRelativeTime(incident.arrivedAt, now)
@@ -105,6 +110,10 @@ export default function IncidentDetails({
             <p className="field-note">No responder tags on this report</p>
           )}
         </section>
+
+        {responderAssignment ? (
+          <ResponderAssignment incident={incident} controller={responderAssignment} />
+        ) : null}
 
         <section className="detail-block">
           <h4>Field report</h4>

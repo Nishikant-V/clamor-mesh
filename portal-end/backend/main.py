@@ -16,7 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from database import Base, engine
-from models import Message, Node, Report, User, VoiceMessage  # noqa: F401
+from models import Assignment, Message, NetworkEvent, Node, Report, Responder, User, VoiceMessage  # noqa: F401
+from network_monitor import reconcile_gateway_ble_state_on_startup
 from packets import esp_manager
 from packets.packet_handler import mark_stale_nodes_offline
 
@@ -25,8 +26,10 @@ from routes import (
     ai_router,
     debug_router,
     messages_router,
+    network_router,
     nodes_router,
     reports_router,
+    responders_router,
     stats_router,
     users_router,
 )
@@ -170,6 +173,13 @@ async def lifespan(app: FastAPI):
     # Apply compatibility updates
     _ensure_report_columns()
 
+    # A previous process may have stopped while BLE was still marked connected.
+    try:
+        if reconcile_gateway_ble_state_on_startup():
+            logger.info("Recorded gateway BLE disconnect after backend restart")
+    except Exception:
+        logger.exception("Gateway BLE startup reconciliation failed")
+
     # Auto-seed sample incidents only when explicitly enabled (SEED_DEMO_DATA=1)
     if SEED_DEMO_DATA:
         try:
@@ -268,7 +278,9 @@ app.add_middleware(
 
 app.include_router(users_router)
 app.include_router(nodes_router)
+app.include_router(network_router)
 app.include_router(reports_router)
+app.include_router(responders_router)
 app.include_router(messages_router)
 app.include_router(stats_router)
 app.include_router(ai_router)

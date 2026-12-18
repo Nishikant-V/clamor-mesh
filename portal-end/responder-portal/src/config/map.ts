@@ -14,6 +14,17 @@ const FALLBACK_CARTO_KEY = 'cb1_3z1f_1_5d09fcb81bc5744792fbd5f9'
 const CARTO_KEY =
   (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim() || FALLBACK_CARTO_KEY
 
+// CARTO raster tiles are optional. Set VITE_CARTO_TILES_ENABLED=false to keep
+// the local GeoJSON streets/markers/coordinate display without any external map
+// requests. Even when enabled, the map drops tiles automatically when offline
+// or when tile requests fail, so the incident dashboard keeps working.
+function readTilesEnabled(): boolean {
+  const raw = (import.meta.env.VITE_CARTO_TILES_ENABLED as string | undefined)?.trim().toLowerCase()
+  return !['0', 'false', 'off', 'no'].includes(raw ?? '')
+}
+
+export const CARTO_TILES_ENABLED = readTilesEnabled()
+
 export const MAP_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
 

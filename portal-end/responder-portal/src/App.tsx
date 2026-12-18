@@ -4,6 +4,7 @@ import IncidentQueue from './components/IncidentQueue'
 import IncidentMap from './components/IncidentMap'
 import NavRail, { type AppView } from './components/NavRail'
 import MessagesView from './views/MessagesView'
+import NetworkIntelligenceView from './views/NetworkIntelligenceView'
 import AgentCursor from './components/AgentCursor'
 import DispatchDock from './components/DispatchDock'
 import { useLivePortal } from './hooks/useLivePortal'
@@ -13,6 +14,15 @@ import { useDispatcherAgent } from './hooks/useDispatcherAgent'
 import type { AiResponder, Incident } from './types/incident'
 import { filterByResponders } from './utils/groupIncidents'
 import { sendMessage } from './api/messages'
+import { assignResponder, getReportAssignment, recommendResponders } from './api/responders'
+import type {
+  RecommendationResponse,
+  ResponderAssignment as ResponderAssignmentRecord,
+} from './types/responder'
+import type {
+  ResponderAssignmentController,
+  ResponderAssignmentFlow,
+} from './components/ResponderAssignment'
 import { latestMessageId, markConversationRead, totalUnread, unreadCountsByUser } from './utils/messageRead'
 import { dispatchCode } from './utils/dispatchOrder'
 import { formatArrival, orderByLocation } from './utils/streetRoute'
@@ -20,8 +30,13 @@ import { incidentCoordinates } from './utils/location'
 import { useTheme } from './utils/theme'
 import './App.css'
 
+function responderFlowError(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  return 'Request failed. Try again.'
+}
+
 function App() {
-  const { incidents, nodes, loading, error, link, acknowledge, resolveReports, refresh } = useLivePortal()
+  const { incidents, nodes, responders, loading, error, link, acknowledge, resolveReports, refresh } = useLivePortal()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedFilters, setSelectedFilters] = useState<AiResponder[]>([])
   const [view, setView] = useState<AppView>('home')
@@ -36,6 +51,15 @@ function App() {
   const [dispatchFocus, setDispatchFocus] = useState<{ id: string; token: number } | null>(null)
   const [dispatchEtas, setDispatchEtas] = useState<Record<string, number>>({})
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null)
+  const [recommendations, setRecommendations] = useState<RecommendationResponse | null>(null)
+  const [selectedResponderId, setSelectedResponderId] = useState<number | null>(null)
+  const [assignment, setAssignment] = useState<ResponderAssignmentRecord | null>(null)
+  const [loadingAssignment, setLoadingAssignment] = useState(false)
+  const [loadingRecommendations, setLoadingRecommendations] = useState(false)
+  const [recommendationError, setRecommendationError] = useState<string | null>(null)
+  const [assigningResponder, setAssigningResponder] = useState(false)
+  const [assignmentError, setAssignmentError] = useState<string | null>(null)
+  const activeReportIdRef = useRef<number | null>(null)
   const devicePosition = useDeviceLocation()
   const { theme, setTheme } = useTheme()
 
@@ -43,6 +67,45 @@ function App() {
     () => incidents.filter(incident => incident.status !== 'RESOLVED'),
     [incidents],
   )
+
+  const selectedIncident = useMemo(
+    () =>
+      selectedId == null
+        ? null
+        : (openIncidents.find(incident => incident.id === selectedId) ?? null),
+    [openIncidents, selectedId],
+  )
+  const selectedReportId = selectedIncident ? Number(selectedIncident.id) : null
+
+  useEffect(() => {
+    const reportId =
+      selectedReportId != null && Number.isFinite(selectedReportId) ? selectedReportId : null
+    activeReportIdRef.current = reportId
+    setRecommendations(null)
+    setSelectedResponderId(null)
+    setAssignment(null)
+    setLoadingRecommendations(false)
+    setRecommendationError(null)
+    setAssigningResponder(false)
+    setAssignmentError(null)
+    setLoadingAssignment(false)
+    if (reportId == null) return
+    let cancelled = false
+    setLoadingAssignment(true)
+    getReportAssignment(reportId)
+      .then(result => {
+        if (!cancelled && activeReportIdRef.current === reportId) setAssignment(result)
+      })
+      .catch(() => {
+        // The panel can still offer Find Best Responder if this check fails.
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAssignment(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedReportId])
 
   // ── Critical alert (priority 1 = most urgent) ────────────────────────────
   const [criticalAlert, setCriticalAlert] = useState(false)
@@ -328,6 +391,56 @@ function App() {
     return unique.map(incident => incident.userId)
   }
 
+  function notifyDispatchEtas(etas: Record<string, number>) {
+    setDispatchEtas(etas)
+  }
+
+  async function findBestResponder() {
+    const reportId = activeReportIdRef.current
+    if (reportId == null) return
+    setLoadingRecommendations(true)
+    setRecommendationError(null)
+    setAssignmentError(null)
+    try {
+      const result = await recommendResponders(reportId)
+      if (activeReportIdRef.current !== reportId) return
+      setRecommendations(result)
+      setSelectedResponderId(result.candidates[0]?.responder_id ?? null)
+    } catch (err) {
+      if (activeReportIdRef.current !== reportId) return
+      setRecommendations(null)
+      setSelectedResponderId(null)
+      setRecommendationError(responderFlowError(err))
+    } finally {
+      if (activeReportIdRef.current === reportId) setLoadingRecommendations(false)
+    }
+  }
+
+  function selectResponder(responderId: number) {
+    setSelectedResponderId(responderId)
+    setAssignmentError(null)
+  }
+
+  async function assignSelectedResponder() {
+    const reportId = activeReportIdRef.current
+    const responderId = selectedResponderId
+    if (reportId == null || responderId == null) return
+    setAssigningResponder(true)
+    setAssignmentError(null)
+    try {
+      const saved = await assignResponder(reportId, responderId)
+      if (activeReportIdRef.current !== reportId) return
+      setAssignment(saved)
+      void refresh(true)
+    } catch (err) {
+      if (activeReportIdRef.current === reportId) {
+        setAssignmentError(responderFlowError(err))
+      }
+    } finally {
+      if (activeReportIdRef.current === reportId) setAssigningResponder(false)
+    }
+  }
+
   function expandAgentUser(userId: number) {
     setAgentExpandedUsers(current => (current.includes(userId) ? current : [...current, userId]))
   }
@@ -402,6 +515,63 @@ function App() {
           ? 'Connecting to the portal server…'
           : 'No reports yet. New emergencies will appear here.'
 
+  const activeRecommendations =
+    recommendations && selectedIncident && recommendations.report_id === Number(selectedIncident.id)
+      ? recommendations
+      : null
+  const activeAssignment =
+    assignment && selectedIncident && assignment.report_id === Number(selectedIncident.id)
+      ? assignment
+      : null
+  const responderFlow: ResponderAssignmentFlow = {
+    loadingAssignment,
+    loadingRecommendations,
+    recommendationError,
+    recommendations: activeRecommendations,
+    selectedResponderId,
+    assigning: assigningResponder,
+    assignmentError,
+    assignment: activeAssignment,
+  }
+  const responderAssignmentController: ResponderAssignmentController = {
+    flow: responderFlow,
+    responders,
+    onFind: () => {
+      void findBestResponder()
+    },
+    onSelect: selectResponder,
+    onAssign: () => {
+      void assignSelectedResponder()
+    },
+    onLocationUpdated: () => {
+      void refresh(true)
+    },
+  }
+  const recommendedResponderIds = activeRecommendations
+    ? activeRecommendations.candidates.map(candidate => candidate.responder_id)
+    : []
+  const selectedCandidate = activeRecommendations
+    ? (activeRecommendations.candidates.find(
+        candidate => candidate.responder_id === selectedResponderId,
+      ) ?? null)
+    : null
+  const assignmentRoute =
+    activeAssignment?.route_geometry ?? selectedCandidate?.route_geometry ?? null
+  const highlightedResponderId = activeAssignment?.responder_id ?? selectedResponderId
+  const mapResponders =
+    activeAssignment && !responders.some(responder => responder.id === activeAssignment.responder.id)
+      ? [...responders, activeAssignment.responder]
+      : responders
+  const responderFitKey =
+    activeRecommendations || activeAssignment
+      ? [
+          selectedId ?? '',
+          recommendedResponderIds.join(','),
+          activeAssignment?.id ?? '',
+          highlightedResponderId ?? '',
+        ].join('|')
+      : ''
+
   return (
     <div className={`app-shell ${agentMode ? 'agent-watching' : ''}`}>
       {criticalAlert && (
@@ -433,7 +603,7 @@ function App() {
           onThemeChange={setTheme}
         />
         <main
-          className={`dashboard-content ${view === 'messages' ? 'messages-mode' : ''}`}
+          className={`dashboard-content ${view === 'messages' ? 'messages-mode' : view === 'network' ? 'network-mode' : ''}`}
           inert={agentMode ? true : undefined}
         >
           {view === 'home' ? (
@@ -462,6 +632,7 @@ function App() {
                 agentExpandedUsers={agentExpandedUsers}
                 dispatchIds={dispatchIds}
                 onToggleDispatch={toggleDispatch}
+                responderAssignment={responderAssignmentController}
               />
               <IncidentMap
                 theme={theme}
@@ -474,7 +645,13 @@ function App() {
                 dispatchOrder={dispatchIncidents.map(incident => incident.id)}
                 highlightedDispatchId={highlightedDispatchId}
                 dispatchFocus={dispatchFocus}
-                onDispatchEtas={setDispatchEtas}
+                onDispatchEtas={notifyDispatchEtas}
+                responders={mapResponders}
+                recommendedResponderIds={recommendedResponderIds}
+                selectedResponderId={highlightedResponderId}
+                assignmentRoute={assignmentRoute}
+                responderFitKey={responderFitKey}
+                onSelectResponder={selectResponder}
               />
               </div>
               {dispatchIncidents.length > 0 ? (
@@ -492,7 +669,7 @@ function App() {
                 </aside>
               ) : null}
             </div>
-          ) : (
+          ) : view === 'messages' ? (
             <MessagesView
               incidents={openIncidents}
               conversations={conversations}
@@ -504,6 +681,8 @@ function App() {
               onClearSelection={() => setMessagesUserId(null)}
               composeText={agentCompose}
             />
+          ) : (
+            <NetworkIntelligenceView />
           )}
         </main>
       </div>

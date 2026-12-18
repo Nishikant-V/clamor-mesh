@@ -6,6 +6,7 @@ import ResponderFilter from './ResponderFilter'
 import UserIncidentGroupRow from './UserIncidentGroup'
 import ChatPeek from './ChatPeek'
 import IncidentDetails from './IncidentDetails'
+import type { ResponderAssignmentController } from './ResponderAssignment'
 
 interface Props {
   incidents: Incident[]
@@ -25,6 +26,7 @@ interface Props {
   agentExpandedUsers?: number[]
   dispatchIds: string[]
   onToggleDispatch: (id: string) => void
+  responderAssignment?: ResponderAssignmentController
 }
 
 export default function IncidentQueue({
@@ -45,6 +47,7 @@ export default function IncidentQueue({
   agentExpandedUsers = [],
   dispatchIds,
   onToggleDispatch,
+  responderAssignment,
 }: Props) {
   const [expandedUsers, setExpandedUsers] = useState<Set<number>>(() => new Set())
 
@@ -282,6 +285,7 @@ export default function IncidentQueue({
                 inDispatch={dispatchIds.includes(selectedIncident.id)}
                 onAcknowledge={onAcknowledge}
                 onToggleDispatch={onToggleDispatch}
+                responderAssignment={responderAssignment}
               />
             </div>
           </div>

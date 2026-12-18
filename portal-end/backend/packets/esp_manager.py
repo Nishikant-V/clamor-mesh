@@ -3,6 +3,7 @@ import logging
 
 from bleak import BleakClient, BleakScanner
 
+from network_monitor import record_gateway_ble_state
 from packets.packet_codec import decode_uplink, feed_frames
 from packets.packet_handler import handle_uplink
 
@@ -188,6 +189,8 @@ async def connect_to_esp32():
 
     while True:
 
+        ble_connected_recorded = False
+
         try:
 
             device = await find_esp32()
@@ -230,6 +233,12 @@ async def connect_to_esp32():
                         CHARACTERISTIC_UUID,
                         _on_notify,
                     )
+
+                    ble_connected_recorded = True
+                    try:
+                        record_gateway_ble_state(True)
+                    except Exception:
+                        logger.exception("Failed to record gateway BLE connect event")
 
                     logger.info(
                         f"Connected to {device.name} (mtu={getattr(client, 'mtu_size', '?')})"
@@ -276,6 +285,11 @@ async def connect_to_esp32():
             _drain_queue(_uplink_queue)
             ble_client = None
             ble_device = None
+            if ble_connected_recorded:
+                try:
+                    record_gateway_ble_state(False)
+                except Exception:
+                    logger.exception("Failed to record gateway BLE disconnect event")
 
         logger.info(
             "Retrying ESP32 connection..."

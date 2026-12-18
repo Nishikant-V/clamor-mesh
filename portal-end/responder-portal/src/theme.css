@@ -933,3 +933,92 @@
   .theme-switch-option { width: 27px; height: 25px; }
   .portal-header .node-status { padding: 4px 7px; }
 }
+
+/* ── Smart Responder Assignment theme overrides ─────────────────────────── */
+[data-theme] .responder-assignment { border-top-color: var(--border-subtle); }
+[data-theme] .find-responder-button {
+  border-color: var(--accent-soft-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+[data-theme] .find-responder-button:hover:not(:disabled) { background: var(--bg-hover); }
+[data-theme] .assign-responder-button {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+[data-theme] .assign-responder-button:hover:not(:disabled) { background: var(--success); color: var(--success-on); }
+[data-theme] .assignment-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+[data-theme] .assignment-error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+[data-theme] .assignment-empty {
+  border-color: var(--border);
+  background: var(--bg-raised);
+  color: var(--text-2);
+}
+[data-theme] .responder-candidate {
+  border-color: var(--border);
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+[data-theme] .responder-candidate:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+[data-theme] .responder-candidate.selected {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  box-shadow: 0 0 0 1px var(--success-border);
+}
+[data-theme] .candidate-rank { color: var(--accent-text); }
+[data-theme] .responder-candidate.selected .candidate-rank { color: var(--success-text); }
+[data-theme] .candidate-meta { color: var(--text-3); }
+[data-theme] .candidate-why { color: var(--success-text); }
+[data-theme] .assignment-confirmation {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--text-1);
+}
+[data-theme] .assignment-confirmation-kicker { color: var(--success-text); }
+[data-theme] .assignment-confirmation-meta { color: var(--text-2); }
+[data-theme] .responder-gps-panel { border-top-color: var(--border-subtle); }
+[data-theme] .responder-gps-panel summary { color: var(--text-2); }
+[data-theme] .responder-gps-controls select,
+[data-theme] .responder-gps-controls button {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--text-1);
+}
+[data-theme] .responder-gps-message { color: var(--success-text); }
+[data-theme] .responder-gps-message.error { color: var(--danger-text); }
+[data-theme] .responder-pin {
+  background: var(--accent, #2f86e0);
+  color: var(--accent-on, #fff);
+  border-color: #fff;
+}
+[data-theme] .responder-pin.recommended {
+  background: var(--success);
+  color: var(--success-on);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4), 0 0 0 3px rgba(39, 185, 122, 0.35);
+}
+[data-theme] .map-legend {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--text-2);
+  box-shadow: var(--shadow-sm);
+}
+[data-theme] .map-legend-dot.emergency { background: var(--danger); }
+[data-theme] .map-legend-dot.available { background: var(--accent); }
+[data-theme] .map-legend-dot.recommended { background: var(--success); }
+[data-theme] .map-legend-line { border-top-color: var(--success); }
+
+/* Emergency markers stay universally red in both themes. */
+[data-theme] .geo-marker.sos {
+  background: var(--danger);
+  color: #fff;
+  border-color: #fff;
+}
