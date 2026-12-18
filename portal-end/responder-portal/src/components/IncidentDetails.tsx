@@ -3,6 +3,7 @@ import type { Incident } from '../types/incident'
 import { deviceName } from '../utils/networkLabels'
 import { getPrimaryResponse } from '../utils/primaryResponse'
 import { formatClock, formatRelativeTime } from '../utils/relativeTime'
+import { incidentCoordinates, incidentPlace, hasIncidentLocation } from '../utils/location'
 import EmergencyIcon from './EmergencyIcon'
 import PriorityMeter from './PriorityMeter'
 import ResponderPills from './ResponderPills'
@@ -13,10 +14,13 @@ function needLabel(name: string): string {
 }
 
 function coordinatesLabel(incident: Incident): string {
-  if (incident.lat == null || incident.lon == null) return 'No GPS fix'
-  const coords = `${incident.lat.toFixed(5)}, ${incident.lon.toFixed(5)}`
-  if (incident.gpsAccuracy == null) return coords
-  return `${coords} (±${incident.gpsAccuracy} m)`
+  const point = incidentCoordinates(incident)
+  if (!point) return 'No GPS fix'
+  const coords = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`
+  const accuracy =
+    incident.lat === point[0] && incident.lon === point[1] ? incident.gpsAccuracy : null
+  if (accuracy == null) return coords
+  return `${coords} (±${accuracy} m)`
 }
 
 export default function IncidentDetails({
@@ -41,6 +45,9 @@ export default function IncidentDetails({
   const summary = incident.aiSummary?.trim() ?? ''
   const needs = incident.needs ?? []
   const sosId = incident.msgId != null ? incident.msgId : incident.id
+  const hasCoords = incidentCoordinates(incident) != null
+  const place = incidentPlace(incident)
+  const missingLocation = !hasIncidentLocation(incident)
 
   return (
     <section className={`panel details-panel ${incident.type.toLowerCase()}`} aria-labelledby="details-heading">
@@ -50,11 +57,9 @@ export default function IncidentDetails({
       <div className="details-body">
         <div className="incident-top">
           <span className="incident-id">SOS / {sosId}</span>
-          {isNew ? (
-            <span className="incident-status new" role="status">
-              NEW
-            </span>
-          ) : null}
+          <span className={`incident-status ${incident.status.toLowerCase()}`} role="status">
+            {incident.status}
+          </span>
         </div>
         <div className="detail-emergency">
           <span className="emergency-icon">
@@ -74,6 +79,13 @@ export default function IncidentDetails({
           <PriorityMeter level={incident.priority} size="md" />
           <span>{incident.priority == null ? 'Priority pending' : `Priority P${incident.priority}`}</span>
         </p>
+
+        {missingLocation && (
+          <div className="missing-location-alert" role="note">
+            <strong>No location shared</strong>
+            <span>This report cannot be plotted on the map or routed for dispatch.</span>
+          </div>
+        )}
 
         <section className="detail-block">
           <h4>AI insight</h4>
@@ -102,7 +114,9 @@ export default function IncidentDetails({
           <dl className="detail-facts">
             <div>
               <dt>Location</dt>
-              <dd>{incident.placeName || incident.location || 'Not provided'}</dd>
+              <dd className={missingLocation ? 'detail-missing-value' : undefined}>
+                {place || (hasCoords ? 'GPS pin only' : 'Not provided')}
+              </dd>
             </div>
             <div>
               <dt>Needs</dt>
@@ -110,7 +124,7 @@ export default function IncidentDetails({
             </div>
             <div>
               <dt>Coordinates</dt>
-              <dd>{coordinatesLabel(incident)}</dd>
+              <dd className={hasCoords ? undefined : 'detail-missing-value'}>{coordinatesLabel(incident)}</dd>
             </div>
             <div>
               <dt>Received via</dt>
@@ -171,7 +185,7 @@ export default function IncidentDetails({
             </button>
           ) : null}
           {isNew && (
-            <button className="acknowledge-button" onClick={() => onAcknowledge(incident.id)}>
+            <button type="button" className="acknowledge-button" onClick={() => onAcknowledge(incident.id)}>
               Acknowledge
             </button>
           )}

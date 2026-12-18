@@ -1,12 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import type { FeatureCollection } from 'geojson'
+import type { Feature, FeatureCollection } from 'geojson'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.heat'
 import type { AiResponder, Incident } from '../types/incident'
 import { emergencyIconHtml } from './EmergencyIcon'
 import { AI_RESPONDERS, RESPONDER_COLOR, RESPONDER_LABEL, RESPONDER_SHORT } from '../utils/responders'
 import { buildStreetGraph, routeDispatch, type StreetGraph } from '../utils/streetRoute'
+import { incidentCoordinates } from '../utils/location'
+import {
+  DEFAULT_MAP_CENTER,
+  DEFAULT_MAP_ZOOM,
+  MAX_MAP_ZOOM,
+  MAP_ATTRIBUTION,
+  MAP_TILE_STYLES,
+  MIN_MAP_ZOOM,
+  type MapTheme,
+} from '../config/map'
 
 export interface DispatchStop {
   id: string
@@ -15,6 +25,7 @@ export interface DispatchStop {
 }
 
 interface Props {
+  theme: MapTheme
   incidents: Incident[]
   selectedId: string | null
   onSelectIncident: (id: string) => void
@@ -105,20 +116,8 @@ function asPriorityLevel(priority: number | null): PriorityLevel {
 }
 
 function coordinates(incident: Incident): L.LatLngTuple | null {
-  if (
-    incident.lat != null &&
-    incident.lon != null &&
-    Number.isFinite(incident.lat) &&
-    Number.isFinite(incident.lon) &&
-    Math.abs(incident.lat) <= 90 &&
-    Math.abs(incident.lon) <= 180
-  ) {
-    return [incident.lat, incident.lon]
-  }
-  const values = incident.location.split(',').map(Number)
-  return values.length === 2 && values.every(Number.isFinite) && Math.abs(values[0]) <= 90 && Math.abs(values[1]) <= 180
-    ? [values[0], values[1]]
-    : null
+  const point = incidentCoordinates(incident)
+  return point ? [point[0], point[1]] : null
 }
 
 function distanceMeters(left: L.LatLngTuple, right: L.LatLngTuple): number {
@@ -846,7 +845,98 @@ function applyPinElementSize(marker: L.Marker, button: HTMLButtonElement, size: 
   }
 }
 
+/** Theme-aware styling for the locally hosted street/building/park overlay. */
+function overlayStyle(feature: Feature | undefined, theme: MapTheme): L.PathOptions {
+  const properties = feature?.properties as Record<string, unknown> | undefined
+  const dark = theme === 'dark'
+  if (properties?.highway) {
+    const path = properties.highway === 'footway' || properties.highway === 'path'
+    return {
+      color: dark ? '#93a6b5' : '#5b6c7b',
+      weight: path ? 0.7 : 1.1,
+      opacity: dark ? 0.34 : 0.28,
+      fillOpacity: 0,
+    }
+  }
+  return properties?.leisure
+    ? {
+        color: dark ? '#4b8868' : '#4c8a65',
+        weight: 1,
+        fillColor: dark ? '#1d3a2b' : '#d7eddd',
+        fillOpacity: dark ? 0.55 : 0.62,
+      }
+    : {
+        color: dark ? '#586b7c' : '#7f91a1',
+        weight: 0.4,
+        fillColor: dark ? '#26323d' : '#e2e9f0',
+        fillOpacity: dark ? 0.7 : 0.62,
+      }
+}
+
+const ROUTE_COLORS: Record<MapTheme, { casing: string; dash: string }> = {
+  dark: { casing: '#39b878', dash: '#b8f2c5' },
+  light: { casing: '#1a8b58', dash: '#0c7045' },
+}
+
+const TILE_LAYER_HIDDEN_CLASS = 'net0-map-tiles-hidden'
+
+function setTileLayerVisible(layer: L.TileLayer, visible: boolean) {
+  layer.getContainer()?.classList.toggle(TILE_LAYER_HIDDEN_CLASS, !visible)
+}
+
+const MAP_VIEW_STORAGE_KEY = 'net0.responder.mapView.v1'
+
+type StoredMapView = { lat: number; lng: number; zoom: number }
+let memoryMapView: StoredMapView | null = null
+
+function readStoredMapView(): StoredMapView | null {
+  if (memoryMapView) return memoryMapView
+  try {
+    const raw = window.localStorage.getItem(MAP_VIEW_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<StoredMapView> | null
+    if (
+      parsed == null ||
+      typeof parsed.lat !== 'number' ||
+      typeof parsed.lng !== 'number' ||
+      typeof parsed.zoom !== 'number' ||
+      !Number.isFinite(parsed.lat) ||
+      !Number.isFinite(parsed.lng) ||
+      !Number.isFinite(parsed.zoom) ||
+      Math.abs(parsed.lat) > 90 ||
+      Math.abs(parsed.lng) > 180
+    ) {
+      return null
+    }
+    memoryMapView = {
+      lat: parsed.lat,
+      lng: parsed.lng,
+      zoom: Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, parsed.zoom)),
+    }
+    return memoryMapView
+  } catch {
+    return null
+  }
+}
+
+function persistMapView(map: L.Map) {
+  const center = map.getCenter()
+  const view: StoredMapView = {
+    lat: Number(center.lat.toFixed(6)),
+    lng: Number(center.lng.toFixed(6)),
+    zoom: Math.round(map.getZoom() * 100) / 100,
+  }
+  memoryMapView = view
+  try {
+    window.localStorage.setItem(MAP_VIEW_STORAGE_KEY, JSON.stringify(view))
+  } catch {
+    // Storage can be unavailable in private browsing; the in-memory copy still
+    // preserves the view while switching between Home and Messages.
+  }
+}
+
 export default function IncidentMap({
+  theme,
   incidents,
   selectedId,
   onSelectIncident,
@@ -860,6 +950,12 @@ export default function IncidentMap({
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
+  const tileLayerRef = useRef<L.TileLayer | null>(null)
+  const tileLayersRef = useRef<Partial<Record<MapTheme, L.TileLayer>>>({})
+  const tilePrefetchTimerRef = useRef<number | null>(null)
+  const tileThemeRef = useRef<MapTheme | null>(null)
+  const overlayLayerRef = useRef<L.GeoJSON | null>(null)
+  const themeRef = useRef(theme)
   const markersRef = useRef<Map<string, { marker: L.Marker; button: HTMLButtonElement }>>(new Map())
   const layerRef = useRef<L.LayerGroup | null>(null)
   const clusterLayerRef = useRef<L.LayerGroup | null>(null)
@@ -880,24 +976,16 @@ export default function IncidentMap({
   const openClusterIdRef = useRef<string | null>(null)
   const hoverClusterIdRef = useRef<string | null>(null)
   const hoverPinIdRef = useRef<string | null>(null)
-  const savedViewRef = useRef<{ center: L.LatLng; zoom: number } | null>(null)
-  const savedClusterViewRef = useRef<{ center: L.LatLng; zoom: number } | null>(null)
-  const suppressRestoreRef = useRef(false)
   const selectRef = useRef(onSelectIncident)
   const clearSelectRef = useRef(onClearSelection)
   const selectedRef = useRef(selectedId)
   const clusterFitTokenRef = useRef(0)
-  const firstSelect = useRef(true)
-  const didFit = useRef(false)
+  const didFit = useRef(readStoredMapView() != null)
   const [mapError, setMapError] = useState(false)
   const [streetGraph, setStreetGraph] = useState<StreetGraph | null>(null)
   const syncMapChromeRef = useRef<(map: L.Map, opts?: { syncHeat?: boolean }) => void>(() => {})
   const onDispatchEtasRef = useRef(onDispatchEtas)
   onDispatchEtasRef.current = onDispatchEtas
-  const seenDispatchStopIdsRef = useRef<Set<string>>(new Set())
-  const pendingRouteFitRef = useRef(false)
-  const awaitingRouteFitRef = useRef(false)
-  const routeFitFrameRef = useRef(0)
 
   selectRef.current = onSelectIncident
   clearSelectRef.current = onClearSelection
@@ -967,29 +1055,33 @@ export default function IncidentMap({
     }
   }
 
-  function captureView(map: L.Map) {
-    if (savedViewRef.current) return
-    savedViewRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-  }
-
-  function restoreView(map: L.Map) {
-    const saved = savedViewRef.current
-    if (!saved) return
-    savedViewRef.current = null
-    map.flyTo(saved.center, saved.zoom, { animate: true, duration: 0.35, easeLinearity: 0.35 })
-  }
-
-  function restoreViewIfIdle(map: L.Map) {
-    if (suppressRestoreRef.current) return
-    if (selectedRef.current != null || openClusterIdRef.current != null) return
-    restoreView(map)
-  }
-
-  function restoreClusterView(map: L.Map) {
-    const saved = savedClusterViewRef.current
-    savedClusterViewRef.current = null
-    if (!saved || suppressRestoreRef.current) return
-    map.flyTo(saved.center, saved.zoom, { animate: true, duration: 0.35, easeLinearity: 0.35 })
+  /**
+   * Keep one Leaflet tile layer per basemap style. The inactive style loads
+   * hidden in the background so switching themes only toggles visibility:
+   * no redraw, no network wait, and no exposure to Leaflet's fractional-zoom
+   * redraw bug (which requests non-integer {z} tiles that CARTO rejects).
+   */
+  function ensureTileLayer(map: L.Map, layerTheme: MapTheme, visible: boolean): L.TileLayer {
+    const existing = tileLayersRef.current[layerTheme]
+    if (existing) {
+      setTileLayerVisible(existing, visible)
+      return existing
+    }
+    const style = MAP_TILE_STYLES[layerTheme]
+    const layer = L.tileLayer(style.url, {
+      // Attribution is added once on the map so two mounted layers do not duplicate it.
+      attribution: '',
+      subdomains: style.subdomains,
+      maxZoom: style.maxZoom,
+    })
+    layer.addTo(map)
+    const container = layer.getContainer()
+    if (container) {
+      container.classList.add('net0-map-tiles', `net0-map-tiles-${layerTheme}`)
+    }
+    setTileLayerVisible(layer, visible)
+    tileLayersRef.current[layerTheme] = layer
+    return layer
   }
 
   syncMapChromeRef.current = (map, opts) => {
@@ -1016,13 +1108,14 @@ export default function IncidentMap({
   }
 
   useEffect(() => {
+    const storedView = readStoredMapView()
     const map = L.map(host.current!, {
-      center: [33.771, -84.387],
-      zoom: 15,
+      center: storedView ? [storedView.lat, storedView.lng] : DEFAULT_MAP_CENTER,
+      zoom: storedView ? storedView.zoom : DEFAULT_MAP_ZOOM,
       zoomSnap: 0.25,
       zoomDelta: 0.5,
-      minZoom: 11,
-      maxZoom: 19,
+      minZoom: MIN_MAP_ZOOM,
+      maxZoom: MAX_MAP_ZOOM,
       bounceAtZoomLimits: false,
       zoomControl: false,
       preferCanvas: true,
@@ -1030,13 +1123,36 @@ export default function IncidentMap({
     mapRef.current = map
     L.control.zoom({ position: 'bottomleft' }).addTo(map)
     map.attributionControl.setPrefix(false)
+    map.attributionControl.addAttribution(MAP_ATTRIBUTION)
+    // Persist the dispatcher's chosen camera across view switches and reloads.
+    // Ignore moveend fired by container resizing (e.g. dispatch rail opening):
+    // Leaflet pans pixel offsets to keep the geographic view, not a user move.
+    let preservingResize = false
+    const onMoveEnd = () => {
+      if (preservingResize) return
+      didFit.current = true
+      persistMapView(map)
+    }
+    map.on('moveend', onMoveEnd)
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=cb1_3z1f_1_5d09fcb81bc5744792fbd5f9', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 19,
-    }).addTo(map)
+    const initialTheme = themeRef.current
+    tileThemeRef.current = initialTheme
+    const initialLayer = ensureTileLayer(map, initialTheme, true)
+    tileLayerRef.current = initialLayer
+    // Warm the alternate basemap once the active map has settled. A short
+    // timeout after `load` keeps initial map rendering fast; the fallback
+    // timer covers a slow or interrupted tile batch.
+    const warmAlternateTheme = () => {
+      if (tilePrefetchTimerRef.current != null) return
+      tilePrefetchTimerRef.current = window.setTimeout(() => {
+        tilePrefetchTimerRef.current = null
+        if (mapRef.current !== map) return
+        const alternate: MapTheme = tileThemeRef.current === 'dark' ? 'light' : 'dark'
+        if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
+      }, 200)
+    }
+    initialLayer.once('load', warmAlternateTheme)
+    const prefetchFallback = window.setTimeout(warmAlternateTheme, 1400)
 
     clusterLayerRef.current = L.layerGroup().addTo(map)
     patchLeafletHeatZoomAnimation()
@@ -1079,7 +1195,6 @@ export default function IncidentMap({
         if (openClusterIdRef.current === id) openClusterIdRef.current = null
         if (hoverClusterIdRef.current === id) hoverClusterIdRef.current = null
         applyHighlights()
-        restoreClusterView(map)
         break
       }
     })
@@ -1100,32 +1215,44 @@ export default function IncidentMap({
             return Boolean(p?.highway || p?.building || p?.leisure)
           }),
         }
-        L.geoJSON(overlay, {
+        overlayLayerRef.current = L.geoJSON(overlay, {
           interactive: false,
-          style: feature => {
-            const p = feature?.properties
-            if (p?.highway) {
-              return { color: '#65727a', weight: p.highway === 'footway' || p.highway === 'path' ? 0.7 : 1.1, opacity: 0.34, fillOpacity: 0 }
-            }
-            return p?.leisure
-              ? { color: '#3f6250', weight: 1, fillColor: '#203a2a', fillOpacity: 0.55 }
-              : { color: '#58616c', weight: 0.4, fillColor: '#2c333c', fillOpacity: 0.7 }
-          },
+          style: feature => overlayStyle(feature, themeRef.current),
         }).addTo(map)
       })
       .catch(error => {
         if (error.name !== 'AbortError') setMapError(true)
       })
 
-    const onResize = () => map.invalidateSize({ pan: false })
+    // Pan the pixel origin (without changing geographic center/zoom) so panes
+    // opened by the dispatch rail or responsive layout do not shift the view.
+    const onResize = () => {
+      preservingResize = true
+      try {
+        map.invalidateSize({ pan: true, animate: false })
+      } finally {
+        preservingResize = false
+      }
+    }
     onResize()
     const observer = new ResizeObserver(onResize)
     observer.observe(host.current!)
     return () => {
       controller.abort()
       observer.disconnect()
+      window.clearTimeout(prefetchFallback)
+      if (tilePrefetchTimerRef.current != null) {
+        window.clearTimeout(tilePrefetchTimerRef.current)
+        tilePrefetchTimerRef.current = null
+      }
+      // map.remove() can fire moveend after Leaflet has torn down the map pane.
+      map.off('moveend', onMoveEnd)
       map.remove()
       mapRef.current = null
+      tileLayerRef.current = null
+      tileLayersRef.current = {}
+      tileThemeRef.current = null
+      overlayLayerRef.current = null
       layerRef.current = null
       routeLayerRef.current = null
       deviceLayerRef.current = null
@@ -1137,11 +1264,31 @@ export default function IncidentMap({
       openClusterIdRef.current = null
       hoverClusterIdRef.current = null
       hoverPinIdRef.current = null
-      savedViewRef.current = null
-      savedClusterViewRef.current = null
       markersRef.current.clear()
     }
   }, [])
+
+  // Switch basemap style by toggling two pre-warmed tile layers in place, so
+  // map centre, zoom, markers, selection and persisted view stay untouched and
+  // the switch is immediate even on fractional (fitBounds) zoom levels.
+  // Layout effect swaps tiles before paint, so both themes never show mixed.
+  useLayoutEffect(() => {
+    themeRef.current = theme
+    const map = mapRef.current
+    if (tileThemeRef.current !== theme) {
+      const previousTheme = tileThemeRef.current
+      tileThemeRef.current = theme
+      if (map) {
+        const nextLayer = ensureTileLayer(map, theme, true)
+        if (previousTheme) {
+          const previousLayer = tileLayersRef.current[previousTheme]
+          if (previousLayer && previousLayer !== nextLayer) setTileLayerVisible(previousLayer, false)
+        }
+        tileLayerRef.current = nextLayer
+      }
+    }
+    overlayLayerRef.current?.setStyle(feature => overlayStyle(feature, theme))
+  }, [theme])
 
   useEffect(() => {
     const map = mapRef.current
@@ -1163,7 +1310,6 @@ export default function IncidentMap({
         if (openClusterIdRef.current === id || reopenId === id) {
           openClusterIdRef.current = null
           map.closePopup(entry.popup)
-          restoreClusterView(map)
         }
       }
     }
@@ -1216,9 +1362,6 @@ export default function IncidentMap({
         if (!entry) return
         const fitToken = ++clusterFitTokenRef.current
         const incidentWasOpen = selectedRef.current != null
-        // Always snapshot the view right before cluster focus so close can restore it,
-        // even if an incident detail selection is already holding savedViewRef.
-        savedClusterViewRef.current = { center: map.getCenter(), zoom: map.getZoom() }
         openClusterIdRef.current = clusterId
         hoverClusterIdRef.current = null
         applyHighlights()
@@ -1249,7 +1392,6 @@ export default function IncidentMap({
             topPad: CLUSTER_POPUP_TOP_PAD,
           })
         }
-        firstSelect.current = false
       })
 
       circle.addTo(clusters)
@@ -1300,12 +1442,10 @@ export default function IncidentMap({
         existing.button.onclick = event => {
           event.stopPropagation()
           clusterFitTokenRef.current += 1
-          suppressRestoreRef.current = true
           map.closePopup()
           openClusterIdRef.current = null
           hoverClusterIdRef.current = null
           applyHighlights()
-          suppressRestoreRef.current = false
           selectRef.current(incident.id)
         }
         return
@@ -1322,12 +1462,10 @@ export default function IncidentMap({
       button.onclick = event => {
         event.stopPropagation()
         clusterFitTokenRef.current += 1
-        suppressRestoreRef.current = true
         map.closePopup()
         openClusterIdRef.current = null
         hoverClusterIdRef.current = null
         applyHighlights()
-        suppressRestoreRef.current = false
         selectRef.current(incident.id)
       }
       const marker = L.marker(point, {
@@ -1406,89 +1544,42 @@ export default function IncidentMap({
   useEffect(() => {
     const layer = routeLayerRef.current
     if (!layer) return
-    const stopIds = dispatchStops.map(stop => stop.id)
-    const seen = seenDispatchStopIdsRef.current
-    const membershipChanged = seen.size !== stopIds.length || stopIds.some(id => !seen.has(id))
-    if (membershipChanged) pendingRouteFitRef.current = true
-    seenDispatchStopIdsRef.current = new Set(stopIds)
-
     const signature = [
+      theme,
       streetGraph ? 'map' : 'wait',
       devicePosition ? `${devicePosition[0].toFixed(4)},${devicePosition[1].toFixed(4)}` : '',
       dispatchStops.map(stop => `${stop.lat.toFixed(5)},${stop.lon.toFixed(5)}`).join('|'),
     ].join('~')
-    let routeReady = false
-    if (signature !== routeSignatureRef.current) {
-      routeSignatureRef.current = signature
-      layer.clearLayers()
-      if (!streetGraph || !devicePosition || dispatchStops.length === 0) {
-        onDispatchEtasRef.current?.({})
-      } else {
-        const { path, minutesById } = routeDispatch(streetGraph, devicePosition, dispatchStops)
-        onDispatchEtasRef.current?.(minutesById)
-        if (path.length >= 2) {
-          routeReady = true
-          L.polyline(path, {
-            color: '#8de0af',
-            weight: 6,
-            opacity: 0.2,
-            lineCap: 'round',
-            lineJoin: 'round',
-            interactive: false,
-          }).addTo(layer)
-          L.polyline(path, {
-            color: '#b8f2c5',
-            weight: 2.5,
-            opacity: 0.95,
-            dashArray: '8 9',
-            lineCap: 'round',
-            lineJoin: 'round',
-            interactive: false,
-          }).addTo(layer)
-        }
-      }
-    } else if (layer.getLayers().length > 0) {
-      routeReady = true
-    }
-
-    if (routeReady && awaitingRouteFitRef.current) pendingRouteFitRef.current = true
-    if (!pendingRouteFitRef.current) return
-    // One camera move per queue change. Wait until the street graph can draw the
-    // path so the fly is not followed by a second correction.
-    if (dispatchStops.length > 0 && !routeReady && !streetGraph) return
-
-    pendingRouteFitRef.current = false
-    awaitingRouteFitRef.current = dispatchStops.length > 0 && !routeReady
-    suppressRestoreRef.current = true
-    window.cancelAnimationFrame(routeFitFrameRef.current)
-    routeFitFrameRef.current = window.requestAnimationFrame(() => {
-      settleDispatchView()
-      window.requestAnimationFrame(() => {
-        suppressRestoreRef.current = false
-      })
-    })
-  }, [devicePosition, dispatchStops, streetGraph])
-
-  // Smooth pan when the selected report changes (not when only status updates).
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    if (!selectedId) {
-      restoreViewIfIdle(map)
+    if (signature === routeSignatureRef.current) return
+    routeSignatureRef.current = signature
+    layer.clearLayers()
+    if (!streetGraph || !devicePosition || dispatchStops.length === 0) {
+      onDispatchEtasRef.current?.({})
       return
     }
-
-    const entry = markersRef.current.get(selectedId)
-    if (!entry) return
-    const point = entry.marker.getLatLng()
-    const frame = window.requestAnimationFrame(() => {
-      captureView(map)
-      flyPinIntoView(map, point, !firstSelect.current)
-      firstSelect.current = false
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [selectedId])
+    const { path, minutesById } = routeDispatch(streetGraph, devicePosition, dispatchStops)
+    onDispatchEtasRef.current?.(minutesById)
+    if (path.length >= 2) {
+      const routeColors = ROUTE_COLORS[theme]
+      L.polyline(path, {
+        color: routeColors.casing,
+        weight: 7,
+        opacity: theme === 'dark' ? 0.24 : 0.28,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      }).addTo(layer)
+      L.polyline(path, {
+        color: routeColors.dash,
+        weight: 3,
+        opacity: 0.95,
+        dashArray: '8 9',
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      }).addTo(layer)
+    }
+  }, [devicePosition, dispatchStops, streetGraph, theme])
 
   const dispatchFocusRef = useRef(dispatchFocus)
   dispatchFocusRef.current = dispatchFocus
@@ -1537,126 +1628,64 @@ export default function IncidentMap({
     )
   }
 
-  function routeCoordinates(): L.LatLngTuple[] {
-    const points: L.LatLngTuple[] = []
-    routeLayerRef.current?.eachLayer(layer => {
-      const polyline = layer as L.Polyline
-      if (typeof polyline.getLatLngs !== 'function') return
-      const latlngs = polyline.getLatLngs().flat(2) as L.LatLng[]
-      for (const latlng of latlngs) {
-        if (latlng && typeof latlng.lat === 'number') points.push([latlng.lat, latlng.lng])
-      }
-    })
-    return points
-  }
-
-  function dispatchViewPadding(map: L.Map): { left: number; right: number; top: number; bottom: number } {
-    const { left, right } = focusInsets(map)
-    return { left, right, top: 56, bottom: 56 }
-  }
-
-  /** Pixel size of `bounds` if the map were at `zoom`. */
-  function boundsPixelSize(map: L.Map, bounds: L.LatLngBounds, zoom: number) {
-    const southWest = map.project(bounds.getSouthWest(), zoom)
-    const northEast = map.project(bounds.getNorthEast(), zoom)
-    return {
-      width: Math.abs(northEast.x - southWest.x),
-      height: Math.abs(northEast.y - southWest.y),
-    }
-  }
-
-  /** Center that puts the bounds in the middle of the map area the panels do not cover. */
-  function centerForBounds(
-    map: L.Map,
-    bounds: L.LatLngBounds,
-    zoom: number,
-    padding: { left: number; right: number; top: number; bottom: number },
-  ) {
-    const size = map.getSize()
-    const southWest = map.project(bounds.getSouthWest(), zoom)
-    const northEast = map.project(bounds.getNorthEast(), zoom)
-    const midX = (southWest.x + northEast.x) / 2
-    const midY = (southWest.y + northEast.y) / 2
-    const freeX = padding.left + (size.x - padding.left - padding.right) / 2
-    const freeY = padding.top + (size.y - padding.top - padding.bottom) / 2
-    return map.unproject(L.point(midX + size.x / 2 - freeX, midY + size.y / 2 - freeY), zoom)
-  }
-
-  function flyMapToPoints(
-    points: L.LatLngTuple[],
-    padding: { left: number; right: number; top: number; bottom: number },
-    maxZoom: number,
-  ) {
-    const map = mapRef.current
-    if (!map || !points.length) return
-    const bounds = L.latLngBounds(points)
-    if (!bounds.isValid()) return
-    const framed = points.length === 1 ? bounds.pad(0.004) : bounds.pad(0.08)
-    const options = {
-      paddingTopLeft: [padding.left, padding.top] as [number, number],
-      paddingBottomRight: [padding.right, padding.bottom] as [number, number],
-      maxZoom,
-    }
-    const fit = (map as L.Map & {
-      _getBoundsCenterZoom: (b: L.LatLngBounds, o: typeof options) => { zoom: number; center: L.LatLng }
-    })._getBoundsCenterZoom(framed, options)
-    const current = map.getZoom()
-    const size = map.getSize()
-    const needed = boundsPixelSize(map, bounds, current)
-    const roomX = size.x - padding.left - padding.right - 48
-    const roomY = size.y - padding.top - padding.bottom - 48
-    const alreadyInView = needed.width <= roomX && needed.height <= roomY
-    // Zoom out only when the route does not fit. If it already fits, stay put
-    // unless it is a small patch in a wide view, which should come closer.
-    let zoom = current
-    if (!alreadyInView) zoom = fit.zoom
-    else if (fit.zoom > current + 0.5) zoom = Math.min(fit.zoom, maxZoom)
-    const center = centerForBounds(map, bounds, zoom, padding)
-    const zoomDelta = Math.abs(zoom - current)
-    const pixelDelta = map.project(map.getCenter(), zoom).distanceTo(map.project(center, zoom))
-    if (zoomDelta < 0.2 && pixelDelta < 28) return
-    map.flyTo(center, zoom, { duration: 1.05, easeLinearity: 0.2 })
-  }
-
-  function fitDispatchRoute() {
-    const map = mapRef.current
-    const points = [
-      ...routeCoordinates(),
-      ...dispatchStopsRef.current.map(stop => [stop.lat, stop.lon] as L.LatLngTuple),
-    ]
-    const device = devicePositionRef.current
-    if (device) points.push(device)
-    if (!map || !points.length) return
-    flyMapToPoints(points, dispatchViewPadding(map), 17)
-  }
-
-  function settleDispatchView() {
+  function resetMap() {
     const map = mapRef.current
     if (!map) return
-    if (dispatchStopsRef.current.length) {
-      fitDispatchRoute()
-      return
-    }
-    const { left, right } = focusInsets(map)
-    flyMapToPoints(
-      incidents.flatMap(incident => {
-        const point = coordinates(incident)
-        return point ? [point] : []
-      }),
-      { left, right, top: 56, bottom: 64 },
-      16,
-    )
+    map.closePopup()
+    openClusterIdRef.current = null
+    applyHighlights()
+    map.flyTo(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, {
+      animate: true,
+      duration: 0.35,
+      easeLinearity: 0.35,
+    })
   }
+
+  const locatedCount = incidents.filter(incident => coordinates(incident) != null).length
+  const missingLocationCount = incidents.length - locatedCount
 
   return (
     <section className="panel map-panel geographic-panel" aria-label="Incident map">
-      <div className="geo-canvas" ref={host} />
-      <button type="button" className="fit-network" onClick={fitIncidents} aria-label="Fit incidents" title="Fit incidents">
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
-          <path d="M2 6V2h4M12 2h4v4M16 12v4h-4M6 16H2v-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="9" cy="9" r="2.25" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
-      </button>
+      <div
+        className="geo-canvas"
+        ref={host}
+        role="application"
+        aria-label="Interactive incident map. Drag to pan and scroll to zoom."
+      />
+      <div className="map-toolbar" role="group" aria-label="Map controls">
+        <button
+          type="button"
+          className="map-tool-btn primary"
+          onClick={fitIncidents}
+          aria-label="Locate incidents on the map"
+          title={locatedCount === 0 ? 'No reports with a map location' : 'Locate incidents on the map'}
+          disabled={locatedCount === 0}
+        >
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden>
+            <path d="M2 6V2h4M12 2h4v4M16 12v4h-4M6 16H2v-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="9" cy="9" r="2.25" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          <span>Locate incidents</span>
+        </button>
+        <button
+          type="button"
+          className="map-tool-btn"
+          onClick={resetMap}
+          aria-label="Reset map to default view"
+          title="Reset map to default view"
+        >
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden>
+            <path d="M3.2 9a5.8 5.8 0 1 0 1.7-4.1M3 3.6v3h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>Reset map</span>
+        </button>
+      </div>
+      {missingLocationCount > 0 && (
+        <p className="map-missing-note" role="status">
+          {missingLocationCount} {missingLocationCount === 1 ? 'report has' : 'reports have'} no map location and
+          {missingLocationCount === 1 ? ' is' : ' are'} listed only.
+        </p>
+      )}
       {mapError && <p className="geo-warning">Local map could not load. Emergency markers remain available.</p>}
     </section>
   )

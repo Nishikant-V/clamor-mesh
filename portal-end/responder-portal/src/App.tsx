@@ -4,7 +4,6 @@ import IncidentQueue from './components/IncidentQueue'
 import IncidentMap from './components/IncidentMap'
 import NavRail, { type AppView } from './components/NavRail'
 import MessagesView from './views/MessagesView'
-import AgentModeDock from './components/AgentModeDock'
 import AgentCursor from './components/AgentCursor'
 import DispatchDock from './components/DispatchDock'
 import { useLivePortal } from './hooks/useLivePortal'
@@ -17,6 +16,8 @@ import { sendMessage } from './api/messages'
 import { latestMessageId, markConversationRead, totalUnread, unreadCountsByUser } from './utils/messageRead'
 import { dispatchCode } from './utils/dispatchOrder'
 import { formatArrival, orderByLocation } from './utils/streetRoute'
+import { incidentCoordinates } from './utils/location'
+import { useTheme } from './utils/theme'
 import './App.css'
 
 function App() {
@@ -36,6 +37,7 @@ function App() {
   const [dispatchEtas, setDispatchEtas] = useState<Record<string, number>>({})
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null)
   const devicePosition = useDeviceLocation()
+  const { theme, setTheme } = useTheme()
 
   const openIncidents = useMemo(
     () => incidents.filter(incident => incident.status !== 'RESOLVED'),
@@ -168,16 +170,23 @@ function App() {
       const incident = incidents.find(item => item.id === id)
       return incident ? [incident] : []
     })
-    const located = chosen.filter(hasFix)
-    const missing = chosen.filter(incident => !hasFix(incident))
+    const located = chosen.flatMap(incident => {
+      const point = incidentCoordinates(incident)
+      return point ? [{ incident, lat: point[0], lon: point[1] }] : []
+    })
+    const missing = chosen.filter(incident => incidentCoordinates(incident) == null)
     const start = devicePosition
       ? ([Number(devicePosition[0].toFixed(4)), Number(devicePosition[1].toFixed(4))] as [number, number])
       : null
-    return [...orderByLocation(start, located), ...missing]
+    return [...orderByLocation(start, located).map(entry => entry.incident), ...missing]
   }, [devicePosition, dispatchIds, incidents])
 
   const dispatchStops = useMemo(
-    () => dispatchIncidents.filter(hasFix).map(incident => ({ id: incident.id, lat: incident.lat, lon: incident.lon })),
+    () =>
+      dispatchIncidents.flatMap(incident => {
+        const point = incidentCoordinates(incident)
+        return point ? [{ id: incident.id, lat: point[0], lon: point[1] }] : []
+      }),
     [dispatchIncidents],
   )
 
@@ -408,13 +417,28 @@ function App() {
           </button>
         </div>
       )}
-      <div className="agent-stage" inert={agentMode ? true : undefined}>
-      <NavRail view={view} unreadCount={unreadTotal} onChange={changeView} />
+      <div className="agent-stage">
+      <div className="nav-stage" inert={agentMode ? true : undefined}>
+        <NavRail view={view} unreadCount={unreadTotal} onChange={changeView} />
+      </div>
       <div className="dashboard">
-        <Header nodes={nodes} link={link} onSosCreated={() => void refresh(true)} />
-        <main className={`dashboard-content ${view === 'messages' ? 'messages-mode' : ''}`}>
+        <Header
+          nodes={nodes}
+          link={link}
+          onSosCreated={() => void refresh(true)}
+          agentMode={agentMode}
+          agentThought={agentThought}
+          onToggleAgentMode={toggleAgentMode}
+          theme={theme}
+          onThemeChange={setTheme}
+        />
+        <main
+          className={`dashboard-content ${view === 'messages' ? 'messages-mode' : ''}`}
+          inert={agentMode ? true : undefined}
+        >
           {view === 'home' ? (
-            <div className="workspace">
+            <div className={`home-layout ${dispatchIncidents.length > 0 ? 'has-dispatch' : ''}`.trim()}>
+              <div className="workspace">
               <IncidentQueue
                 incidents={openIncidents}
                 filteredIncidents={filteredIncidents}
@@ -427,7 +451,10 @@ function App() {
                 }}
                 onAcknowledge={acknowledgeIncident}
                 peekUserId={peekUserId}
-                onPeekUser={setPeekUserId}
+                onPeekUser={userId => {
+                  setPeekUserId(userId)
+                  if (userId != null) setSelectedId(null)
+                }}
                 onOpenMessages={openMessages}
                 notice={dispatchNotice ?? (error && openIncidents.length > 0 ? error : null)}
                 emptyMessage={emptyMessage}
@@ -437,6 +464,7 @@ function App() {
                 onToggleDispatch={toggleDispatch}
               />
               <IncidentMap
+                theme={theme}
                 incidents={filteredIncidents}
                 selectedId={selectedId}
                 onSelectIncident={selectIncident}
@@ -448,6 +476,21 @@ function App() {
                 dispatchFocus={dispatchFocus}
                 onDispatchEtas={setDispatchEtas}
               />
+              </div>
+              {dispatchIncidents.length > 0 ? (
+                <aside className="dispatch-rail" aria-label="Dispatch sidebar">
+                  <DispatchDock
+                    orderNumber={orderNumber}
+                    incidents={dispatchIncidents}
+                    hasDeviceFix={devicePosition != null}
+                    etas={dispatchEtas}
+                    onRemove={removeFromDispatch}
+                    onSend={sendDispatch}
+                    onHighlight={setHighlightedDispatchId}
+                    onFocus={focusDispatchStop}
+                  />
+                </aside>
+              ) : null}
             </div>
           ) : (
             <MessagesView
@@ -458,35 +501,17 @@ function App() {
               unreadByUser={unreadByUser}
               selectedUserId={messagesUserId}
               onSelectUser={setMessagesUserId}
+              onClearSelection={() => setMessagesUserId(null)}
               composeText={agentCompose}
             />
           )}
         </main>
       </div>
       </div>
+      {agentMode ? <div className="agent-lock" aria-hidden /> : null}
       <AgentCursor point={agentCursor} />
-      <div className="corner-stack">
-        {agentMode ? <div className="agent-lock" aria-hidden /> : null}
-        <AgentModeDock active={agentMode} thought={agentThought} onToggle={toggleAgentMode} />
-        {dispatchIncidents.length > 0 ? (
-          <DispatchDock
-            orderNumber={orderNumber}
-            incidents={dispatchIncidents}
-            hasDeviceFix={devicePosition != null}
-            etas={dispatchEtas}
-            onRemove={removeFromDispatch}
-            onSend={sendDispatch}
-            onHighlight={setHighlightedDispatchId}
-            onFocus={focusDispatchStop}
-          />
-        ) : null}
-      </div>
     </div>
   )
-}
-
-function hasFix(incident: Incident): incident is Incident & { lat: number; lon: number } {
-  return incident.lat != null && incident.lon != null && Number.isFinite(incident.lat) && Number.isFinite(incident.lon)
 }
 
 export default App

@@ -1,5 +1,11 @@
 export const MESSAGE_MAX = 400
 
+export interface VoiceAttachment {
+  content_type: string
+  size_bytes: number
+  duration_ms: number | null
+}
+
 export interface PortalMessage {
   id: number
   msg_id: number | null
@@ -12,6 +18,10 @@ export interface PortalMessage {
   text: string
   status: string
   created_at: string
+  audio: VoiceAttachment | null
+  /** Local-only delivery state for optimistic messages before the server responds. */
+  clientState?: 'sending' | 'failed'
+  clientError?: string
 }
 
 export interface ConversationSummary {

@@ -179,7 +179,33 @@ class MsgAck(_Strict):
     stage: U8 = 1                # 1 = node_received
 
 
-Uplink = Annotated[Union[Report, UserReply, Heartbeat, MsgAck], Field(discriminator="type")]
+class AudioMeta(_Strict):
+    """Future ESP-NOW voice recording metadata; chunks follow over BLE."""
+    type: Literal["audio_meta"]
+    msg_id: U32
+    origin: NodeId
+    path: Path
+    user_id: UserId
+    target_node: Annotated[int, Field(ge=0, le=255)]
+    reply_to: U32
+    codec: U8
+    chunk_count: U8
+    duration_s: U16
+
+
+class AudioChunk(_Strict):
+    """One bounded binary audio payload from an ESP-NOW recording."""
+    type: Literal["audio_chunk"]
+    msg_id: U32
+    origin: NodeId
+    path: Path
+    user_id: UserId
+    voice_id: U32
+    chunk_index: U16
+    data: bytes = Field(max_length=240)
+
+
+Uplink = Annotated[Union[Report, UserReply, Heartbeat, MsgAck, AudioMeta, AudioChunk], Field(discriminator="type")]
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +240,7 @@ _uplink = TypeAdapter(Uplink)
 _downlink = TypeAdapter(Downlink)
 
 
-def parse_uplink(line: str) -> Report | UserReply | Heartbeat:
+def parse_uplink(line: str) -> Report | UserReply | Heartbeat | MsgAck | AudioMeta | AudioChunk:
     """Parse one serial line. Raises pydantic.ValidationError if it doesn't match."""
     return _uplink.validate_json(line)
 

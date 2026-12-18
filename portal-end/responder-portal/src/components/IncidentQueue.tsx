@@ -156,14 +156,24 @@ export default function IncidentQueue({
   }
 
   return (
-    <div className="queue-stack">
+    <div className={`queue-stack ${selectedIncident ? 'detail-open' : ''} ${peekUserId != null ? 'chat-open' : ''}`}>
       <section className="panel queue-panel" aria-labelledby="queue-heading" ref={panelRef}>
         <div className="panel-heading">
-          <h2 id="queue-heading">Incidents</h2>
+          <div className="queue-heading-title">
+            <h2 id="queue-heading">Incidents</h2>
+            <span className="queue-count" aria-label={`${filteredIncidents.length} reports shown`}>
+              {filteredIncidents.length}
+            </span>
+          </div>
           <div className="queue-heading-actions">
-            <span className="small-label">{filteredIncidents.length} reports</span>
             {!agentMode && (
-              <div className="sort-menu" ref={sortMenuRef}>
+              <div
+                className="sort-menu"
+                ref={sortMenuRef}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setSortOpen(false)
+                }}
+              >
                 <button
                   type="button"
                   className={`sort-toggle ${sortOpen ? 'open' : ''}`}
@@ -183,9 +193,7 @@ export default function IncidentQueue({
                       role="menuitemradio"
                       aria-checked={sort === 'arrival'}
                       className={sort === 'arrival' ? 'active' : ''}
-                      onPointerDown={event => {
-                        event.preventDefault()
-                        event.stopPropagation()
+                      onClick={() => {
                         setSort('arrival')
                         setSortOpen(false)
                       }}
@@ -197,9 +205,7 @@ export default function IncidentQueue({
                       role="menuitemradio"
                       aria-checked={sort === 'priority'}
                       className={sort === 'priority' ? 'active' : ''}
-                      onPointerDown={event => {
-                        event.preventDefault()
-                        event.stopPropagation()
+                      onClick={() => {
                         setSort('priority')
                         setSortOpen(false)
                       }}

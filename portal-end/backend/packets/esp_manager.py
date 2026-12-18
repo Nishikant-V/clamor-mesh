@@ -154,6 +154,9 @@ async def _flush_downlink(client: BleakClient):
             logger.info(
                 f"Sent downlink ({len(framed)} bytes, chunk={chunk_size})"
             )
+            # Give the gateway loop time to move each frame (especially a
+            # streamed voice recording) from BLE into the mesh radio queue.
+            await asyncio.sleep(0.03)
         except Exception:
             # Put unsent/failed frame back so reconnect or caller visibility isn't silently lost.
             _downlink_queue.put_nowait(framed)

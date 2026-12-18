@@ -98,6 +98,7 @@ export default function ResponderFilter({ selected, onChange }: Props) {
         type="button"
         className={`filter-chip ${allActive ? 'active' : ''}`}
         aria-pressed={allActive}
+        aria-label="Show all responder types"
         onClick={() => onChange([])}
       >
         All
@@ -110,6 +111,7 @@ export default function ResponderFilter({ selected, onChange }: Props) {
             type="button"
             className={`filter-chip ${active ? 'active' : ''}`}
             aria-pressed={active}
+            aria-label={RESPONDER_LABEL[responder]}
             title={RESPONDER_LABEL[responder]}
             onClick={() => toggle(responder)}
           >

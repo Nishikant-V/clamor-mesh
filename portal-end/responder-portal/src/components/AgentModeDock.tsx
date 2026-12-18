@@ -6,9 +6,9 @@ interface Props {
 
 export default function AgentModeDock({ active, thought, onToggle }: Props) {
   return (
-    <aside className={`agent-dock ${active ? 'active' : ''}`} aria-label="Dispatch Agent">
+    <aside className={`agent-dock ${active ? 'active' : ''}`} aria-label="Dispatch Agent controls">
       {active && (
-        <p className="agent-thought" role="status">
+        <p className="agent-thought" role="status" title={thought || 'Looking at open reports.'}>
           {thought || 'Looking at open reports.'}
         </p>
       )}
@@ -17,6 +17,8 @@ export default function AgentModeDock({ active, thought, onToggle }: Props) {
         className={`agent-dock-toggle ${active ? 'active' : ''}`}
         onClick={onToggle}
         aria-pressed={active}
+        aria-label={active ? 'Turn Dispatch Agent off' : 'Turn Dispatch Agent on'}
+        title={active ? 'Dispatch Agent is active — click to return to manual control' : 'Let Dispatch Agent triage and work the board'}
       >
         <span className="agent-orbit" aria-hidden>
           <span />

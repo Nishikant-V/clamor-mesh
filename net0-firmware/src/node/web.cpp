@@ -25,6 +25,135 @@
 static httpd_handle_t httpServer = nullptr;
 static httpd_handle_t httpsServer = nullptr;
 
+// Voice files live in LittleFS. Only a compact receipt bitmap is retained in
+// RAM, so receiving a long recording never allocates the recording itself.
+#define VOICE_RX_LEN 4
+struct VoiceRx {
+  bool used;
+  bool complete;
+  uint16_t userId;
+  uint32_t voiceId;
+  uint8_t codec;
+  uint8_t chunks;
+  uint8_t received[32];
+};
+static VoiceRx voices[VOICE_RX_LEN];
+static SemaphoreHandle_t voiceLock;
+
+static const char *voiceExtension(uint8_t codec) {
+  return codec == 2 ? "ogg" : codec == 3 ? "m4a" : "webm";
+}
+static const char *voiceContentType(uint8_t codec) {
+  return codec == 2 ? "audio/ogg" : codec == 3 ? "audio/mp4" : "audio/webm";
+}
+static void voicePath(uint32_t voiceId, uint8_t codec, char *out, size_t outLen) {
+  snprintf(out, outLen, "/voice_%08X.%s", voiceId, voiceExtension(codec));
+}
+
+static VoiceRx *voiceSlot(uint32_t voiceId) {
+  for (VoiceRx &v : voices)
+    if (v.used && v.voiceId == voiceId) return &v;
+  return nullptr;
+}
+
+// Caller holds voiceLock. Returns a fresh slot and creates the empty file.
+static VoiceRx *voiceNewSlot(uint16_t userId, uint32_t voiceId, uint8_t codec) {
+  VoiceRx *slot = &voices[0];
+  for (VoiceRx &v : voices) if (!v.used) { slot = &v; break; }
+  char path[28];
+  voicePath(voiceId, codec, path, sizeof(path));
+  LittleFS.remove(path);
+  File file = LittleFS.open(path, "w");
+  if (!file) return nullptr;
+  file.close();
+  *slot = {};
+  slot->used = true;
+  slot->userId = userId;
+  slot->voiceId = voiceId;
+  slot->codec = codec;
+  return slot;
+}
+
+static uint16_t voiceReceivedCount(const VoiceRx &v) {
+  uint16_t count = 0;
+  for (uint16_t i = 0; i < v.chunks; i++)
+    if (v.received[i >> 3] & (1u << (i & 7))) count++;
+  return count;
+}
+
+// Returns true only when this metadata completes a recording whose chunks
+// arrived first (chunks can overtake metadata over the mesh).
+bool nodePrepareIncomingAudio(uint16_t userId, uint32_t voiceId, uint8_t codec,
+                              uint8_t chunkCount, uint16_t) {
+  if (!chunkCount) return false;
+  bool complete = false;
+  xSemaphoreTake(voiceLock, portMAX_DELAY);
+  VoiceRx *existing = voiceSlot(voiceId);
+  if (existing) {
+    if (!existing->chunks) {  // metadata arrived after early chunks
+      existing->chunks = chunkCount;
+      existing->userId = userId;
+      if (voiceReceivedCount(*existing) == chunkCount) {
+        existing->complete = true;
+        complete = true;
+      }
+    }
+  } else {
+    voiceNewSlot(userId, voiceId, codec);
+  }
+  xSemaphoreGive(voiceLock);
+  return complete;
+}
+
+bool nodeStoreIncomingAudioChunk(uint16_t userId, uint8_t codec, uint32_t voiceId,
+                                 uint16_t index, const uint8_t *data, uint8_t length) {
+  if (!length) return false;
+  if (length > AUDIO_CHUNK_MAX) length = AUDIO_CHUNK_MAX;
+  bool complete = false;
+  xSemaphoreTake(voiceLock, portMAX_DELAY);
+  VoiceRx *slot = voiceSlot(voiceId);
+  if (!slot) slot = voiceNewSlot(userId, voiceId, codec);  // chunk arrived before metadata
+  if (slot && index < 255 && (slot->chunks == 0 || index < slot->chunks)) {
+    VoiceRx &v = *slot;
+    uint8_t bit = 1u << (index & 7);
+    if (!(v.received[index >> 3] & bit)) {
+      char path[28];
+      voicePath(v.voiceId, v.codec, path, sizeof(path));
+      File file = LittleFS.open(path, "r+");
+      if (file) {
+        file.seek((size_t)index * AUDIO_CHUNK_MAX, SeekSet);
+        bool written = file.write(data, length) == length;
+        file.close();
+        if (written) {
+          v.received[index >> 3] |= bit;
+          if (v.chunks && !v.complete && voiceReceivedCount(v) == v.chunks) {
+            v.complete = true;
+            complete = true;
+          }
+        }
+      }
+    }
+  }
+  xSemaphoreGive(voiceLock);
+  return complete;
+}
+
+bool nodeVoiceFileForUser(uint16_t userId, uint32_t voiceId, char *path, size_t pathLen,
+                          const char *&contentType) {
+  bool found = false;
+  xSemaphoreTake(voiceLock, portMAX_DELAY);
+  for (const VoiceRx &v : voices) {
+    if (v.used && v.complete && v.voiceId == voiceId && v.userId == userId) {
+      voicePath(v.voiceId, v.codec, path, pathLen);
+      contentType = voiceContentType(v.codec);
+      found = true;
+      break;
+    }
+  }
+  xSemaphoreGive(voiceLock);
+  return found;
+}
+
 // ---------- small helpers ----------
 
 // Decodes a form value in place: "+" -> space, "%41" -> "A".
@@ -291,6 +420,59 @@ static esp_err_t handleReply(httpd_req_t *req) {
   return sendJson(req, "200 OK", json);
 }
 
+// POST /voice/start form: id, reply_to, codec (1=webm,2=ogg,3=m4a), chunks, duration_s.
+static esp_err_t handleVoiceStart(httpd_req_t *req) {
+  char body[256], idArg[8], replyArg[12], codecArg[4], chunksArg[4], durationArg[8];
+  if (!readBody(req, body, sizeof(body))) return sendJson(req, "400 Bad Request", "{\"error\":\"Voice metadata too long\"}");
+  getParam(body, "id", idArg, sizeof(idArg)); getParam(body, "reply_to", replyArg, sizeof(replyArg));
+  getParam(body, "codec", codecArg, sizeof(codecArg)); getParam(body, "chunks", chunksArg, sizeof(chunksArg));
+  getParam(body, "duration_s", durationArg, sizeof(durationArg));
+  long codec = atol(codecArg), chunks = atol(chunksArg), duration = atol(durationArg);
+  if (codec < 1 || codec > 3 || chunks < 1 || chunks > 255 || duration < 0 || duration > 65535)
+    return sendJson(req, "400 Bad Request", "{\"error\":\"Invalid voice metadata\"}");
+  uint16_t userId = resolveUserId(req, parseUserId(idArg));
+  uint32_t voiceId = nodeSendAudioMeta(userId, strtoul(replyArg, nullptr, 16), (uint8_t)codec,
+                                       (uint8_t)chunks, (uint16_t)duration);
+  char json[64];
+  snprintf(json, sizeof(json), "{\"voice_id\":\"%08X\",\"user_id\":%u}", voiceId, userId);
+  return sendJson(req, "200 OK", json);
+}
+
+// POST /voice/chunk?id=&voice_id=&index= with at most AUDIO_CHUNK_MAX raw bytes.
+static esp_err_t handleVoiceChunk(httpd_req_t *req) {
+  char idArg[8], voiceArg[12], indexArg[8];
+  getQuery(req, "id", idArg, sizeof(idArg)); getQuery(req, "voice_id", voiceArg, sizeof(voiceArg));
+  getQuery(req, "index", indexArg, sizeof(indexArg));
+  if (req->content_len < 1 || req->content_len > AUDIO_CHUNK_MAX)
+    return sendJson(req, "400 Bad Request", "{\"error\":\"Invalid audio chunk\"}");
+  uint8_t data[AUDIO_CHUNK_MAX];
+  size_t got = 0;
+  while (got < req->content_len) {
+    int read = httpd_req_recv(req, (char *)data + got, req->content_len - got);
+    if (read <= 0) return sendJson(req, "400 Bad Request", "{\"error\":\"Audio upload failed\"}");
+    got += read;
+  }
+  long index = atol(indexArg);
+  uint32_t voiceId = strtoul(voiceArg, nullptr, 16);
+  if (!voiceId || index < 0 || index > 254)
+    return sendJson(req, "400 Bad Request", "{\"error\":\"Invalid voice chunk\"}");
+  uint16_t userId = resolveUserId(req, parseUserId(idArg));
+  uint32_t msgId = nodeSendAudioChunk(userId, voiceId, (uint16_t)index, data, (uint8_t)got);
+  char json[48];
+  snprintf(json, sizeof(json), "{\"msg_id\":\"%08X\"}", msgId);
+  return sendJson(req, "200 OK", json);
+}
+
+// GET /voice?id=&voice_id= streams a completed incoming recording from LittleFS.
+static esp_err_t handleVoiceFile(httpd_req_t *req) {
+  char idArg[8], voiceArg[12], path[28];
+  getQuery(req, "id", idArg, sizeof(idArg)); getQuery(req, "voice_id", voiceArg, sizeof(voiceArg));
+  const char *contentType = nullptr;
+  if (!nodeVoiceFileForUser(parseUserId(idArg), strtoul(voiceArg, nullptr, 16), path, sizeof(path), contentType))
+    return sendJson(req, "404 Not Found", "{\"error\":\"Voice message unavailable\"}");
+  return sendFile(req, path, contentType);
+}
+
 // GET /messages?id=4821&after=0 -> {"messages":[{"seq":1,"from":"responder","sender":"Portal",
 //   "text":"Help is 10 min away","delivered":false,"msg_id":"1A2B3C4D"}, ...]}
 // Lines for this user (and for everyone) newer than `after`, oldest first.
@@ -310,9 +492,10 @@ static esp_err_t handleMessages(httpd_req_t *req) {
   bool first = true;
   while (userId && nodeNextChat(userId, seq, e)) {  // one line at a time: ChatEntry is ~450 B
     seq = e.seq;
-    char head[96];
-    snprintf(head, sizeof(head), "%s{\"seq\":%u,\"msg_id\":\"%08X\",\"from\":\"%s\",\"delivered\":%s,\"sender\":",
-             first ? "" : ",", e.seq, e.msgId, e.fromUser ? "you" : "responder", e.delivered ? "true" : "false");
+    char head[160];
+    snprintf(head, sizeof(head), "%s{\"seq\":%u,\"msg_id\":\"%08X\",\"from\":\"%s\",\"delivered\":%s,\"audio\":%s,\"voice_id\":\"%08X\",\"sender\":",
+             first ? "" : ",", e.seq, e.msgId, e.fromUser ? "you" : "responder", e.delivered ? "true" : "false",
+             e.audio ? "true" : "false", e.voiceId);
     line = head;
     jsonString(line, e.sender);
     line += ",\"text\":";
@@ -355,6 +538,9 @@ static void addRoutes(httpd_handle_t server) {
       {"/send", HTTP_POST, handleSend, nullptr},
       {"/status", HTTP_GET, handleStatus, nullptr},
       {"/reply", HTTP_POST, handleReply, nullptr},
+      {"/voice/start", HTTP_POST, handleVoiceStart, nullptr},
+      {"/voice/chunk", HTTP_POST, handleVoiceChunk, nullptr},
+      {"/voice", HTTP_GET, handleVoiceFile, nullptr},
       {"/messages", HTTP_GET, handleMessages, nullptr},
   };
   for (const httpd_uri_t &r : routes) httpd_register_uri_handler(server, &r);
@@ -401,6 +587,7 @@ void webBegin() {
   if (!LittleFS.exists("/index.html")) Serial.println("[web] WARNING: web files missing, run -t uploadfs");
   userIds.begin("users", false);
   userLock = xSemaphoreCreateMutex();
+  voiceLock = xSemaphoreCreateMutex();
   logHeapStats("web_init_before");
 
   // Plain HTTP on port 80 (captive portal + fallback without GPS).

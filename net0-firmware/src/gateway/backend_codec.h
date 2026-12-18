@@ -23,6 +23,12 @@
 
 #define BK_MAX_PAYLOAD 1024   // report is 705 bytes, user_reply 422
 
+// Voice packets are carried over BLE in their packed mesh form. This keeps the
+// gateway transport lossless while the backend owns reassembly and storage.
+// They are intentionally not produced by the current captive portal until
+// radio throughput and playback hardware have been validated.
+#define BK_AUDIO_PACKET_LEN sizeof(Packet)
+
 // Downlink message (backend -> gateway): [type][target_node][user_id u16][reply_to u32][sender 32][text 400][optional msg_id u32]
 #define BK_MESSAGE_LEN (8 + BK_SENDER_MAX + BK_REPLY_MSG_MAX)
 #define BK_MESSAGE_LEN_V2 (BK_MESSAGE_LEN + 4)
@@ -153,5 +159,9 @@ static inline size_t bkEncode(const Packet &p, uint8_t *out) {
   if (p.type == PKT_USER_REPLY) return bkEncodeUserReply(p, out);
   if (p.type == PKT_HEARTBEAT) return bkEncodeHeartbeat(p, out);
   if (p.type == PKT_MSG_ACK) return bkEncodeMsgAck(p, out);
+  if (p.type == PKT_AUDIO_META || p.type == PKT_AUDIO_CHUNK) {
+    memcpy(out, &p, sizeof(Packet));
+    return sizeof(Packet);
+  }
   return 0;
 }

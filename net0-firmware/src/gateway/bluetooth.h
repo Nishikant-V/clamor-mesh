@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "packet.h"
 
 void setupBluetooth();
 bool bluetoothConnected();
@@ -20,3 +21,7 @@ bool nextBackendAck(uint32_t &msgId);
 // Pops the next responder message frame (BK_MESSAGE_LEN bytes, decode with
 // bkDecodeMessage). Returns false if none. The gateway floods it to the nodes.
 bool nextBackendMessage(uint8_t *frame);
+
+// Pops one staged packed voice Packet written by a future backend reassembler.
+// The caller floods it over ESP-NOW; normal relay rules handle subsequent hops.
+bool nextBackendAudio(Packet &packet);

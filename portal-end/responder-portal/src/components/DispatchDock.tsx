@@ -8,6 +8,7 @@ import {
   severityLabel,
 } from '../utils/dispatchOrder'
 import { formatArrival } from '../utils/streetRoute'
+import { incidentCoordinates, incidentPlace } from '../utils/location'
 
 interface Props {
   orderNumber: number
@@ -21,14 +22,15 @@ interface Props {
 }
 
 function coordinatesLabel(incident: Incident): string {
-  if (incident.lat == null || incident.lon == null) return 'No GPS'
-  return `${incident.lat.toFixed(5)}, ${incident.lon.toFixed(5)}`
+  const point = incidentCoordinates(incident)
+  if (!point) return 'No GPS'
+  return `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`
 }
 
 function etaLine(incident: Incident, etas: Record<string, number>, hasDeviceFix: boolean): string {
   const minutes = etas[incident.id]
   if (minutes != null) return `ETA ${formatArrival(minutes)}`
-  if (incident.lat == null || incident.lon == null) return 'No GPS for an ETA'
+  if (incidentCoordinates(incident) == null) return 'No GPS for an ETA'
   if (!hasDeviceFix) return 'Waiting for portal GPS'
   return 'Estimating arrival…'
 }
@@ -72,7 +74,7 @@ export default function DispatchDock({
     }
   }
   const code = dispatchCode(orderNumber)
-  const located = incidents.some(incident => incident.lat != null && incident.lon != null)
+  const located = incidents.some(incident => incidentCoordinates(incident) != null)
 
   async function copyOrder() {
     const text = dispatchText(orderNumber, incidents)
@@ -99,7 +101,8 @@ export default function DispatchDock({
       <ul className="dispatch-list">
         {incidents.map((incident, index) => {
           const open = openId === incident.id
-          const place = incident.placeName || incident.location || 'Location not provided'
+          const place =
+            incidentPlace(incident) || (incidentCoordinates(incident) ? 'GPS pin only' : 'Location not provided')
           return (
             <li
               key={incident.id}

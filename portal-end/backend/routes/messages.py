@@ -1,22 +1,44 @@
 import random
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models.message import Message
+from models.message import Message, VoiceMessage
 from models.report import Report
 from models.user import User
 from packets.esp_manager import queue_downlink
-from packets.packet_codec import encode_downlink, frame_packet
+from packets.packet_codec import (
+    encode_audio_downlink,
+    encode_audio_notification,
+    encode_downlink,
+    frame_packet,
+)
 from packets.serial_schema import REPLY_MSG_MAX, SENDER_MAX
 from packets.serial_schema import Message as DownlinkMessage
 from schemas.message import MessageOut
 
 router = APIRouter(prefix="/api/messages", tags=["messages"])
+
+MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
+AUDIO_STORAGE_DIR = Path(
+    os.getenv("AUDIO_STORAGE_DIR", str(Path(__file__).resolve().parents[1] / "storage" / "audio"))
+).resolve()
+_AUDIO_EXTENSIONS = {
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+}
 
 
 class MessageCreate(BaseModel):
@@ -47,6 +69,14 @@ class MessageSend(BaseModel):
     text: str = Field(min_length=1, max_length=REPLY_MSG_MAX)
     sender: str = Field(default="Portal", max_length=SENDER_MAX)
     reply_to: Optional[int] = Field(default=None, ge=0, le=4294967295)
+
+
+def _audio_content_type(value: str | None) -> str:
+    """Return a safe browser audio type, ignoring optional content-type params."""
+    content_type = (value or "").split(";", 1)[0].strip().lower()
+    if content_type not in _AUDIO_EXTENSIONS:
+        raise HTTPException(status_code=415, detail="Unsupported audio format")
+    return content_type
 
 
 @router.get("", response_model=list[MessageOut])
@@ -121,6 +151,132 @@ def send_message(payload: MessageSend, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(msg)
     return msg
+
+
+@router.post("/voice", response_model=MessageOut, status_code=201)
+async def upload_voice_message(
+    request: Request,
+    user_id: int = Query(..., ge=1, le=65535),
+    direction: str = Query("downlink", pattern="^(uplink|downlink)$"),
+    sender: str = Query("Portal", max_length=SENDER_MAX),
+    reply_to: int = Query(0, ge=0, le=4294967295),
+    duration_ms: int | None = Query(None, ge=0, le=60 * 60 * 1000),
+    transport: str = Query("http", pattern="^(http|mesh)$"),
+    db: Session = Depends(get_db),
+):
+    """Save a MediaRecorder blob and make it part of a user's conversation.
+
+    This deliberately accepts the raw audio request body instead of multipart
+    form data, keeping the browser client and server dependency footprint small.
+
+    The recording itself is stored on the laptop (AUDIO_STORAGE_DIR) and fetched
+    over HTTP. Over ESP-NOW the backend only queues a metadata notification
+    (``transport=http``, the default). The older chunked mesh transfer remains
+    available as an explicit offline fallback via ``transport=mesh``.
+    """
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if direction == "downlink" and user.origin is None:
+        raise HTTPException(status_code=400, detail="User has no origin node; cannot route voice")
+    content_type = _audio_content_type(request.headers.get("content-type"))
+    declared_size = request.headers.get("content-length")
+    if declared_size and declared_size.isdigit() and int(declared_size) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio recording is too large")
+
+    AUDIO_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    storage_name = f"{uuid4().hex}{_AUDIO_EXTENSIONS[content_type]}"
+    path = AUDIO_STORAGE_DIR / storage_name
+    size_bytes = 0
+    try:
+        with path.open("xb") as output:
+            async for chunk in request.stream():
+                size_bytes += len(chunk)
+                if size_bytes > MAX_AUDIO_BYTES:
+                    raise HTTPException(status_code=413, detail="Audio recording is too large")
+                output.write(chunk)
+        if size_bytes == 0:
+            raise HTTPException(status_code=400, detail="Audio recording is empty")
+        if direction == "downlink" and transport == "mesh" and size_bytes > 255 * 240:
+            raise HTTPException(
+                status_code=413,
+                detail="Voice recording exceeds the offline mesh fallback limit",
+            )
+
+        # The mesh metadata packet ID doubles as the conversation message ID
+        # so over-the-air notifications and backend rows stay associated.
+        voice_id = random.randint(1, 0x7FFFFFFF)
+        message = Message(
+            msg_id=voice_id,
+            direction=direction,
+            user_id=user_id,
+            reply_to=reply_to,
+            target_node=user.origin if direction == "downlink" else None,
+            path=None,
+            sender=sender.strip() or ("Portal" if direction == "downlink" else "Civilian"),
+            text="Voice message",
+            status="pending" if direction == "downlink" else "received",
+            created_at=datetime.now(timezone.utc),
+        )
+        message.audio = VoiceMessage(
+            storage_name=storage_name,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            duration_ms=duration_ms,
+        )
+        db.add(message)
+        db.commit()
+        db.refresh(message)
+        if direction == "downlink":
+            if transport == "mesh":
+                # Offline fallback: full compressed audio as bounded chunks.
+                frames = encode_audio_downlink(
+                    voice_id=voice_id,
+                    target_node=user.origin,
+                    user_id=user_id,
+                    reply_to=reply_to,
+                    content_type=content_type,
+                    duration_ms=duration_ms,
+                    audio=path.read_bytes(),
+                )
+                queued = all(queue_downlink(frame_packet(frame)) for frame in frames)
+            else:
+                # Primary path: one lightweight metadata notification only.
+                notification = encode_audio_notification(
+                    voice_id=voice_id,
+                    target_node=user.origin,
+                    user_id=user_id,
+                    reply_to=reply_to,
+                    content_type=content_type,
+                    duration_ms=duration_ms,
+                )
+                queued = queue_downlink(frame_packet(notification))
+            message.status = "sent" if queued else "pending"
+            db.commit()
+            db.refresh(message)
+        return message
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise
+
+
+@router.get("/{message_id}/audio")
+def get_voice_message(message_id: int, db: Session = Depends(get_db)):
+    message = db.get(Message, message_id)
+    if message is None:
+        # The mesh notification carries the over-the-air msg_id, which the
+        # civilian portal uses to fetch the recording stored on the laptop.
+        message = db.query(Message).filter(Message.msg_id == message_id).first()
+    if not message or not message.audio:
+        raise HTTPException(status_code=404, detail="Voice message not found")
+    path = AUDIO_STORAGE_DIR / message.audio.storage_name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Voice recording is unavailable")
+    return FileResponse(
+        path,
+        media_type=message.audio.content_type,
+    )
 
 
 def _messages_for_user(

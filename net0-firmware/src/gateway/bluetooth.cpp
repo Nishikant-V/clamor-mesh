@@ -42,6 +42,7 @@ static BLECharacteristic characteristic;
 #define MAX_DOWNLINK_FRAME 1024
 static QueueHandle_t ackQueue;
 static QueueHandle_t messageQueue;  // items are BK_MESSAGE_LEN raw bytes
+static QueueHandle_t audioQueue;    // staged packed PKT_AUDIO_* mesh packets
 static uint8_t rxBuf[2 + MAX_DOWNLINK_FRAME];
 static size_t rxLen = 0;
 
@@ -62,6 +63,15 @@ static void handleDownlinkFrame(const uint8_t *f, size_t len) {
     size_t copyLen = len < BK_MESSAGE_LEN_V2 ? len : BK_MESSAGE_LEN_V2;
     memcpy(padded, f, copyLen);
     if (xQueueSend(messageQueue, padded, 0) != pdTRUE) Serial.println("[ble] message queue full, dropped a message");
+  } else if (len == sizeof(Packet)) {
+    Packet audio = {};
+    memcpy(&audio, f, sizeof(audio));
+    if (audio.magic == NET0_MAGIC && audio.version == NET0_VERSION &&
+        (audio.type == PKT_AUDIO_META || audio.type == PKT_AUDIO_CHUNK)) {
+      if (xQueueSend(audioQueue, &audio, 0) != pdTRUE) Serial.println("[ble] audio queue full, dropped an audio packet");
+    } else {
+      Serial.printf("[ble] ignored packed downlink (%u bytes)\n", (unsigned)len);
+    }
   } else {
     Serial.printf("[ble] ignored downlink type %u (%u bytes)\n", f[0], (unsigned)len);
   }
@@ -117,6 +127,10 @@ bool nextBackendAck(uint32_t &msgId) {
 
 bool nextBackendMessage(uint8_t *frame) {
   return messageQueue && xQueueReceive(messageQueue, frame, 0) == pdTRUE;
+}
+
+bool nextBackendAudio(Packet &packet) {
+  return audioQueue && xQueueReceive(audioQueue, &packet, 0) == pdTRUE;
 }
 
 // ---------- outgoing queue ----------
@@ -222,6 +236,7 @@ static void senderTask(void *) {
 void setupBluetooth() {
   ackQueue = xQueueCreate(16, sizeof(uint32_t));
   messageQueue = xQueueCreate(4, BK_MESSAGE_LEN_V2);
+  audioQueue = xQueueCreate(8, sizeof(Packet));
   outQueue = xQueueCreate(QUEUE_LEN, sizeof(Frame));
 
 #if NET0_BLE_LEGACY

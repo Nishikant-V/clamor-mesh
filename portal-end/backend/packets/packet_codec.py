@@ -25,7 +25,10 @@ from packets.serial_schema import (
     REPORT_MSG_MAX,
     SENDER_MAX,
     Ack,
+    AudioChunk,
+    AudioMeta,
     Category,
+    GATEWAY_ID,
     Gps,
     Heartbeat,
     Message,
@@ -44,6 +47,8 @@ PKT_HEARTBEAT = 3
 PKT_ACK = 4
 PKT_MESSAGE = 5
 PKT_MSG_ACK = 6
+PKT_AUDIO_META = 7
+PKT_AUDIO_CHUNK = 8
 
 # -- framing --
 FRAME_HEADER = struct.Struct("<H")
@@ -75,6 +80,12 @@ _HEARTBEAT_HDR = struct.Struct(
 )
 _NEIGHBOR = struct.Struct("<Bb")
 
+# Packed firmware Packet used only for staged ESP-NOW audio forwarding. Normal
+# BLE traffic keeps its compact per-type layouts above.
+_AUDIO_MESH_PACKET = struct.Struct("<HBBIBBBBHIBBBBffHB8s32s64s400s")
+NET0_MAGIC = 0x4E30
+NET0_VERSION = 7
+
 # -- downlink layouts --
 _MSG_ACK = struct.Struct("<B I B H B")
 _ACK = struct.Struct("<B B H I")
@@ -83,7 +94,12 @@ _MESSAGE_SENDER = struct.Struct(f"<{SENDER_MAX}s")
 _MESSAGE_TEXT = struct.Struct(f"<{REPLY_MSG_MAX}s")
 _MESSAGE_ID = struct.Struct("<I")
 
-UplinkPacket = Union[Report, UserReply, Heartbeat, MsgAck]
+AUDIO_CHUNK_BYTES = 240  # mirrors AUDIO_CHUNK_MAX; length occupies uint8 people
+AUDIO_CODEC_WEBM_OPUS = 1
+AUDIO_CODEC_OGG_OPUS = 2
+AUDIO_CODEC_M4A = 3
+
+UplinkPacket = Union[Report, UserReply, Heartbeat, MsgAck, AudioMeta, AudioChunk]
 DownlinkPacket = Union[Ack, Message]
 
 
@@ -173,6 +189,11 @@ def decode_uplink(payload: bytes) -> UplinkPacket:
     if not payload:
         raise ValueError("empty payload")
 
+    if len(payload) == _AUDIO_MESH_PACKET.size:
+        magic, version, pkt_type = struct.unpack_from("<HBB", payload, 0)
+        if magic == NET0_MAGIC and version == NET0_VERSION and pkt_type in (PKT_AUDIO_META, PKT_AUDIO_CHUNK):
+            return _decode_audio_mesh_packet(payload)
+
     pkt_type = payload[0]
 
     if pkt_type == PKT_REPORT:
@@ -198,6 +219,27 @@ def decode_uplink(payload: bytes) -> UplinkPacket:
 
     raise ValueError(
         f"unknown uplink type: {pkt_type}"
+    )
+
+
+def _decode_audio_mesh_packet(payload: bytes) -> AudioMeta | AudioChunk:
+    (
+        _magic, _version, pkt_type, msg_id, _attempt, origin, _last_hop, _ttl,
+        user_id, ref_id, target, category, people, _has_gps, _lat, _lon,
+        accuracy_m, path_len, path_raw, _name, _location, message,
+    ) = _AUDIO_MESH_PACKET.unpack(payload)
+    path = _decode_path(path_raw, path_len)
+    if pkt_type == PKT_AUDIO_META:
+        return AudioMeta(
+            type="audio_meta", msg_id=msg_id, origin=origin, path=path,
+            user_id=user_id, target_node=target, reply_to=ref_id, codec=category,
+            chunk_count=people, duration_s=accuracy_m,
+        )
+    data_len = min(people, len(message))
+    return AudioChunk(
+        type="audio_chunk", msg_id=msg_id, origin=origin, path=path,
+        user_id=user_id, voice_id=ref_id, chunk_index=accuracy_m,
+        data=message[:data_len],
     )
 
 
@@ -423,4 +465,66 @@ def encode_downlink(pkt: DownlinkPacket) -> bytes:
 
     raise TypeError(
         f"unsupported downlink packet: {type(pkt)}"
+    )
+
+
+def _audio_codec(content_type: str) -> int:
+    return {
+        "audio/ogg": AUDIO_CODEC_OGG_OPUS,
+        "audio/mp4": AUDIO_CODEC_M4A,
+    }.get(content_type, AUDIO_CODEC_WEBM_OPUS)
+
+
+def encode_audio_notification(
+    *, voice_id: int, target_node: int, user_id: int, reply_to: int,
+    content_type: str, duration_ms: int | None,
+) -> bytes:
+    """Encode metadata only (zero chunks): audio itself stays on the laptop.
+
+    The civilian portal uses the notification to show the voice message and
+    fetches the recording over HTTP from the backend. This keeps ESP-NOW
+    traffic to one fixed-size packet instead of a full recording.
+    """
+    duration_s = min(65535, max(0, (duration_ms or 0) // 1000))
+    return _pack_audio_mesh_packet(
+        pkt_type=PKT_AUDIO_META, msg_id=voice_id, origin=GATEWAY_ID,
+        target=target_node, user_id=user_id, ref_id=reply_to,
+        category=_audio_codec(content_type), people=0, accuracy_m=duration_s,
+    )
+
+
+def encode_audio_downlink(
+    *, voice_id: int, target_node: int, user_id: int, reply_to: int,
+    content_type: str, duration_ms: int | None, audio: bytes,
+) -> list[bytes]:
+    """Encode bounded mesh voice metadata and chunks for the offline fallback."""
+    codec = _audio_codec(content_type)
+    chunks = [audio[offset:offset + AUDIO_CHUNK_BYTES] for offset in range(0, len(audio), AUDIO_CHUNK_BYTES)]
+    if not chunks or len(chunks) > 255:
+        raise ValueError("voice recording exceeds mesh chunk limit")
+    duration_s = min(65535, max(0, (duration_ms or 0) // 1000))
+    frames = [_pack_audio_mesh_packet(
+        pkt_type=PKT_AUDIO_META, msg_id=voice_id, origin=GATEWAY_ID,
+        target=target_node, user_id=user_id, ref_id=reply_to, category=codec,
+        people=len(chunks), accuracy_m=duration_s,
+    )]
+    for index, chunk in enumerate(chunks):
+        chunk_id = (voice_id + index + 1) & 0xFFFFFFFF or index + 1
+        frames.append(_pack_audio_mesh_packet(
+            pkt_type=PKT_AUDIO_CHUNK, msg_id=chunk_id, origin=GATEWAY_ID,
+            target=target_node, user_id=user_id, ref_id=voice_id, category=codec,
+            people=len(chunk), accuracy_m=index, message=chunk,
+        ))
+    return frames
+
+
+def _pack_audio_mesh_packet(
+    *, pkt_type: int, msg_id: int, origin: int, target: int, user_id: int,
+    ref_id: int, category: int, people: int, accuracy_m: int, message: bytes = b"",
+) -> bytes:
+    path = bytes([origin]) + bytes(MAX_HOPS - 1)
+    return _AUDIO_MESH_PACKET.pack(
+        NET0_MAGIC, NET0_VERSION, pkt_type, msg_id, 0, origin, origin, 6,
+        user_id, ref_id, target, category, people, 0, 0.0, 0.0, accuracy_m,
+        1, path, bytes(NAME_MAX), bytes(LOCATION_MAX), message.ljust(AUDIO_CHUNK_BYTES, b"\0"),
     )

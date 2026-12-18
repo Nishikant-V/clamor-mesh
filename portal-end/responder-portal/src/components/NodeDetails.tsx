@@ -1,7 +1,6 @@
 import { deviceName } from '../utils/networkLabels'
-import type { NetworkNode } from '../types/network'
+import type { MapNode, NetworkNode } from '../types/network'
 import type { Incident } from '../types/incident'
-import type { MapNode } from '../data/mockMapNodes'
 
 interface Props {
   networkNodes: NetworkNode[]

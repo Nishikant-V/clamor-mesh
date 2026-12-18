@@ -67,6 +67,14 @@
 <div class="cnt"><span id="chat-count">0</span>/399</div>
 <p id="chat-error" class="err" aria-live="assertive"></p>
 <button id="chat-send" class="btn alt" type="button">SEND MESSAGE</button>
+<div class="voice-box" aria-label="Voice message">
+<button id="voice-record" class="btn sec" type="button">RECORD VOICE</button>
+<button id="voice-stop" class="btn alt" type="button" hidden>STOP RECORDING</button>
+<button id="voice-cancel" class="btn sec" type="button" hidden>CANCEL</button>
+<audio id="voice-preview" controls hidden></audio>
+<button id="voice-send" class="btn alt" type="button" hidden>SEND VOICE</button>
+<p id="voice-status" class="note" aria-live="polite"></p>
+</div>
 </section>
 
 <div id="new-report-block" hidden>

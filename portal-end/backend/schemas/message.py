@@ -17,3 +17,15 @@ class MessageOut(BaseModel):
     text: str
     status: str
     created_at: datetime
+    audio: "VoiceMessageOut | None" = None
+
+
+class VoiceMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    content_type: str
+    size_bytes: int
+    duration_ms: int | None = None
+
+
+MessageOut.model_rebuild()

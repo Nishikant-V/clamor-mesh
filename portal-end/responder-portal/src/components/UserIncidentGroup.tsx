@@ -2,6 +2,7 @@ import type { Incident } from '../types/incident'
 import type { UserIncidentGroup } from '../utils/groupIncidents'
 import { displayName, groupAgeLabel } from '../utils/groupIncidents'
 import { formatClock, formatRelativeTime } from '../utils/relativeTime'
+import { incidentCoordinates, incidentPlace, hasIncidentLocation } from '../utils/location'
 import ResponderPills from './ResponderPills'
 import PriorityMeter from './PriorityMeter'
 
@@ -41,6 +42,7 @@ export default function UserIncidentGroupRow({
 }: Props) {
   const name = displayName(group.userId, group.userName)
   const age = groupAgeLabel(group, now)
+  const priorityLabel = group.maxPriority != null ? PRIORITY_LABEL[group.maxPriority] ?? '' : ''
 
   return (
     <div className={`user-group ${expanded ? 'open' : ''} ${messaging ? 'messaging' : ''}`} data-user-id={group.userId}>
@@ -57,6 +59,14 @@ export default function UserIncidentGroupRow({
             </span>
             <span className="user-priority-row">
               <PriorityMeter level={group.maxPriority} />
+              {group.maxPriority != null && (
+                <span
+                  className={`priority-label p${group.maxPriority}`}
+                  title={`Highest open priority: ${priorityLabel}`}
+                >
+                  {priorityLabel}
+                </span>
+              )}
               {group.responders.length > 0 ? (
                 <ResponderPills responders={group.responders} className="user-pills" />
               ) : group.reports.every(report => report.respondersReady === false) ? (
@@ -114,6 +124,11 @@ function ReportRow({
   onSelect: () => void
   onToggleDispatch: () => void
 }) {
+  const hasCoords = incidentCoordinates(report) != null
+  const place = incidentPlace(report)
+  const missingLocation = !hasIncidentLocation(report)
+  const placeLabel = place || (hasCoords ? 'Pinned on map' : 'No location shared')
+
   return (
     <div data-report-id={report.id} className={`report-row ${selected ? 'selected' : ''}`}>
       <button type="button" className="report-row-hit" aria-pressed={selected} onClick={onSelect}>
@@ -121,7 +136,10 @@ function ReportRow({
         <span className="report-main">
           <span className="report-row-top">
             <span className="report-body">
-              <span className="report-place">{report.placeName || report.location || 'Location not provided'}</span>
+              <span className="report-type">{report.type}</span>
+              <span className={`report-place ${missingLocation ? 'missing' : ''}`} title={placeLabel}>
+                {placeLabel}
+              </span>
             </span>
             {report.priority != null && (
               <span className={`priority-badge p${report.priority}`} title={PRIORITY_LABEL[report.priority] ?? ''}>

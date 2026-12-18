@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from database import Base, engine
-from models import Message, Node, Report, User  # noqa: F401
+from models import Message, Node, Report, User, VoiceMessage  # noqa: F401
 from packets import esp_manager
 from packets.packet_handler import mark_stale_nodes_offline
 

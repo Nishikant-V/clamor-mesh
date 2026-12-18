@@ -14,6 +14,11 @@
 #define PKT_ACK        4      // gateway -> origin node: "report ref_id was saved"
 #define PKT_MESSAGE    5      // responders -> phone: text from the portal (gateway floods it)
 #define PKT_MSG_ACK    6      // node -> gateway -> backend: "downlink message ref_id received"
+// Reserved for streamed voice. A recording is one metadata packet followed by
+// bounded chunks. Chunks retain normal msg_id/attempt dedup semantics and are
+// forwarded by relays just like SOS/text packets.
+#define PKT_AUDIO_META 7
+#define PKT_AUDIO_CHUNK 8
 
 #define TARGET_ALL    255     // message.target: every node
 #define SENDER_LEN    32      // message sender name (backend SENDER_MAX), kept in location[]
@@ -24,6 +29,16 @@
 #define LOCATION_LEN  64
 #define NAME_LEN      32      // reports: sender name (backend NAME_MAX)
 #define MESSAGE_LEN   400
+#define AUDIO_CHUNK_MAX 240  // payload length is stored in uint8_t people
+
+// PKT_AUDIO_META fields: msg_id=voice ID, user_id=sender/recipient,
+// ref_id=related report/message, category=codec (1=webm/opus, 2=ogg/opus,
+// 3=m4a), people=chunk count, accuracy_m=duration in seconds.
+// PKT_AUDIO_CHUNK fields: msg_id=unique chunk packet ID, ref_id=voice ID,
+// user_id=sender/recipient, accuracy_m=chunk index, people=byte count,
+// message[0:people]=binary audio. The fixed packet makes each ESP-NOW frame
+// safely smaller than the v1 250-byte limit only when AUDIO_CHUNK_MAX is
+// reduced; v7 requires ESP-NOW v2 as configured for this project.
 
 #define WIFI_CHANNEL  6       // AP and ESP-NOW must share one channel on every board
 #define HEARTBEAT_MS  10000
@@ -51,6 +66,10 @@
 // few times (same msg_id, attempt 0, 1, 2). Nodes keep only the first copy.
 #define MESSAGE_SENDS    3
 #define MESSAGE_RESEND_MS 1500
+// Audio chunks are small and streamed; two copies spaced closely recover a
+// lost first hop without the long delays used for text messages.
+#define AUDIO_SENDS      2
+#define AUDIO_RESEND_MS  120
 
 // ACKs are broadcast too, so one lost copy used to cost the node a full retry.
 // The gateway now floods each ACK a few times, closer together than messages.

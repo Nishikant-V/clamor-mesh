@@ -3,6 +3,7 @@
 // the shared state (pending reports, dedup buffer) before touching it.
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include "packet.h"
 
 struct GpsFix {
@@ -29,6 +30,12 @@ uint32_t nodeSendReport(const ReportInfo &r);
 // and retries it until ACKed, like a report. Also added to the chat. Returns its msg_id.
 uint32_t nodeSendReply(uint16_t userId, uint32_t replyTo, const char *text);
 
+// Voice is streamed in bounded chunks: no whole recording is held in ESP32 RAM.
+uint32_t nodeSendAudioMeta(uint16_t userId, uint32_t replyTo, uint8_t codec,
+                           uint8_t chunkCount, uint16_t durationS);
+uint32_t nodeSendAudioChunk(uint16_t userId, uint32_t voiceId, uint16_t index,
+                            const uint8_t *data, uint8_t length);
+
 // Works for reports and replies. False if the msg_id is unknown (never sent
 // here, or pushed out of the list).
 bool nodeReportStatus(uint32_t msgId, bool &delivered, uint8_t &attempts);
@@ -40,12 +47,26 @@ struct ChatEntry {
   uint32_t replyTo;    // report msg_id it's about (0 = none / general alert)
   bool fromUser;       // true = the phone's reply, false = message from responders
   bool delivered;      // replies only: the gateway ACKed it
+  bool audio;
+  uint32_t voiceId;
+  uint8_t codec;
+  uint16_t durationS;
   char sender[SENDER_LEN];
   char text[MESSAGE_LEN];
 };
 
 // Copies the oldest line for userId (or for everyone) with seq > afterSeq. False if none.
 bool nodeNextChat(uint16_t userId, uint32_t afterSeq, ChatEntry &out);
+
+// Implemented by web.cpp. Incoming chunks are seek-written to LittleFS and
+// represented by a 32-byte receipt bitmap rather than an in-memory recording.
+// Both return true only when the recording becomes newly complete.
+bool nodePrepareIncomingAudio(uint16_t userId, uint32_t voiceId, uint8_t codec,
+                              uint8_t chunkCount, uint16_t durationS);
+bool nodeStoreIncomingAudioChunk(uint16_t userId, uint8_t codec, uint32_t voiceId,
+                                 uint16_t index, const uint8_t *data, uint8_t length);
+bool nodeVoiceFileForUser(uint16_t userId, uint32_t voiceId, char *path, size_t pathLen,
+                          const char *&contentType);
 
 // Starts the HTTP (port 80) and, if a certificate is uploaded, HTTPS (443) servers.
 void webBegin();

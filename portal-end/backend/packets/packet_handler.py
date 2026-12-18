@@ -1,25 +1,33 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections import deque
 from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
 from ai.cluster import enqueue_baseline
 from database import SessionLocal, utcnow
-from models.message import Message as MessageRow
+from models.message import Message as MessageRow, VoiceMessage
 from models.node import Node
 from models.report import Report as ReportRow
 from models.user import upsert_user
 from packets.packet_codec import encode_downlink, frame_packet
-from packets.serial_schema import Ack, Heartbeat, MsgAck, Report, UserReply, priority_from_category
+from packets.serial_schema import (
+    Ack, AudioChunk, AudioMeta, Heartbeat, MsgAck, Report, UserReply,
+    priority_from_category,
+)
 
 # -- configuration --
 HEARTBEAT_TIMEOUT_S = 35
 
 # -- logging --
 logger = logging.getLogger(__name__)
+MESH_AUDIO_DIR = Path(os.getenv("AUDIO_STORAGE_DIR", str(Path(__file__).resolve().parents[1] / "storage" / "audio"))).resolve()
+_MESH_AUDIO_TYPES = {1: ("audio/webm", ".webm"), 2: ("audio/ogg", ".ogg"), 3: ("audio/mp4", ".m4a")}
 
 # -- live packet log (in-memory ring buffer for gateway monitoring) --
 _packet_log: deque[dict] = deque(maxlen=100)
@@ -42,7 +50,7 @@ def get_recent_packets(limit: int = 50) -> list[dict]:
 
 # -- public --
 def handle_uplink(
-    pkt: Report | UserReply | Heartbeat | MsgAck,
+    pkt: Report | UserReply | Heartbeat | MsgAck | AudioMeta | AudioChunk,
     send_downlink=None,
 ) -> None:
 
@@ -63,6 +71,12 @@ def handle_uplink(
 
         elif isinstance(pkt, MsgAck):
             _handle_msg_ack(db, pkt)
+
+        elif isinstance(pkt, AudioMeta):
+            _handle_audio_meta(db, pkt, send_downlink)
+
+        elif isinstance(pkt, AudioChunk):
+            _handle_audio_chunk(db, pkt, send_downlink)
 
         else:
             logger.warning(
@@ -319,6 +333,67 @@ def _handle_user_reply(
         user_id=pkt.user_id,
         acked_msg_id=pkt.msg_id,
     )
+
+
+def _handle_audio_meta(db: Session, pkt: AudioMeta, send_downlink) -> None:
+    """Start a durable streamed voice file; chunks are written directly to it."""
+    upsert_user(db, user_id=pkt.user_id, origin=pkt.origin)
+    existing = db.query(MessageRow).filter(MessageRow.msg_id == pkt.msg_id).first()
+    if existing is not None:
+        _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
+        return
+
+    content_type, extension = _MESH_AUDIO_TYPES.get(pkt.codec, _MESH_AUDIO_TYPES[1])
+    MESH_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    storage_name = f"{uuid4().hex}{extension}"
+    (MESH_AUDIO_DIR / storage_name).touch(exist_ok=False)
+    message = MessageRow(
+        msg_id=pkt.msg_id,
+        direction="uplink",
+        user_id=pkt.user_id,
+        reply_to=pkt.reply_to,
+        target_node=pkt.origin,
+        path=list(pkt.path),
+        sender="Civilian",
+        text="Voice message",
+        status="receiving",
+    )
+    message.audio = VoiceMessage(
+        storage_name=storage_name,
+        content_type=content_type,
+        size_bytes=0,
+        duration_ms=pkt.duration_s * 1000,
+        mesh_voice_id=pkt.msg_id,
+        expected_chunks=pkt.chunk_count,
+        received_chunks=[],
+    )
+    db.add(message)
+    _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
+    _record_packet("uplink", "audio_meta", pkt.msg_id, pkt.origin, "receiving")
+
+
+def _handle_audio_chunk(db: Session, pkt: AudioChunk, send_downlink) -> None:
+    voice = db.query(VoiceMessage).filter(VoiceMessage.mesh_voice_id == pkt.voice_id).first()
+    if voice is None or voice.message is None:
+        logger.warning("Audio chunk %s arrived before metadata for voice %s", pkt.msg_id, pkt.voice_id)
+        return
+    expected = voice.expected_chunks or 0
+    if pkt.chunk_index >= expected:
+        logger.warning("Invalid audio chunk index %s for voice %s", pkt.chunk_index, pkt.voice_id)
+        return
+    received = {int(index) for index in (voice.received_chunks or [])}
+    if pkt.chunk_index not in received:
+        path = MESH_AUDIO_DIR / voice.storage_name
+        with path.open("r+b") as output:
+            output.seek(pkt.chunk_index * 240)
+            output.write(pkt.data)
+        received.add(pkt.chunk_index)
+        voice.received_chunks = sorted(received)
+        voice.size_bytes = max(voice.size_bytes, pkt.chunk_index * 240 + len(pkt.data))
+        if len(received) == expected:
+            voice.message.status = "received"
+            _record_packet("uplink", "audio_chunk", pkt.msg_id, pkt.origin, "received")
+    _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
 
 
 def _handle_msg_ack(db: Session, pkt: MsgAck) -> None:

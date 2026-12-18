@@ -1,4 +1,5 @@
 import type { Incident } from '../types/incident'
+import { incidentCoordinates } from './location'
 import { getPrimaryResponse } from './primaryResponse'
 
 export function dispatchCode(orderNumber: number): string {
@@ -16,22 +17,18 @@ export function severityLabel(priority: number | null): string {
 }
 
 function coordinatesOf(incident: Incident): [number, number] | null {
-  if (
-    incident.lat != null &&
-    incident.lon != null &&
-    Number.isFinite(incident.lat) &&
-    Number.isFinite(incident.lon)
-  ) {
-    return [incident.lat, incident.lon]
-  }
-  return null
+  return incidentCoordinates(incident)
 }
 
 function formatCoordinates(incident: Incident): string {
   const point = coordinatesOf(incident)
   if (!point) return 'GPS not reported'
   const base = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`
-  return incident.gpsAccuracy == null ? base : `${base} (±${incident.gpsAccuracy} m)`
+  const accuracy =
+    incident.gpsAccuracy == null || incident.lat !== point[0] || incident.lon !== point[1]
+      ? null
+      : incident.gpsAccuracy
+  return accuracy == null ? base : `${base} (±${accuracy} m)`
 }
 
 function milesBetween(left: [number, number], right: [number, number]): number {

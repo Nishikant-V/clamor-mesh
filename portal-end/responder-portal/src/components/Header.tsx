@@ -4,6 +4,8 @@ import { getGatewayStatus, listRecentPackets, type GatewayStatus, type PacketLog
 import { createReport } from '../api/reports'
 import type { PortalLink } from '../hooks/useLivePortal'
 import type { NetworkNode } from '../types/network'
+import type { Theme } from '../utils/theme'
+import AgentModeDock from './AgentModeDock'
 
 type SosFeedback = {
   kind: 'loading' | 'success' | 'error'
@@ -27,10 +29,20 @@ export default function Header({
   nodes,
   link = 'live',
   onSosCreated,
+  agentMode = false,
+  agentThought = '',
+  onToggleAgentMode,
+  theme = 'dark',
+  onThemeChange,
 }: {
   nodes: NetworkNode[]
   link?: PortalLink
   onSosCreated?: () => void
+  agentMode?: boolean
+  agentThought?: string
+  onToggleAgentMode?: () => void
+  theme?: Theme
+  onThemeChange?: (theme: Theme) => void
 }) {
   const onlineCount = nodes.filter(
     node => node.status === 'ONLINE'
@@ -83,6 +95,10 @@ export default function Header({
     }, 8000)
     return () => window.clearTimeout(timer)
   }, [sosFeedback])
+
+  useEffect(() => {
+    if (agentMode) setGwOpen(false)
+  }, [agentMode])
 
   async function handleSosTrigger() {
     if (submittingRef.current || sosLoading) return
@@ -174,62 +190,80 @@ export default function Header({
           type="button"
           onClick={() => setGwOpen(open => !open)}
           title="Toggle Gateway Monitor"
-          style={{ cursor: 'pointer', background: 'transparent' }}
+          aria-expanded={gwOpen}
+          aria-haspopup="dialog"
         >
           <span className="status-dot" aria-hidden="true" />
           {label}
         </button>
 
+        {onThemeChange ? (
+          <div className="theme-switch" role="group" aria-label="Color theme">
+            <button
+              type="button"
+              className={`theme-switch-option ${theme === 'light' ? 'active' : ''}`}
+              aria-pressed={theme === 'light'}
+              aria-label="Use light theme"
+              title="Light theme"
+              data-theme-option="light"
+              onClick={() => onThemeChange('light')}
+            >
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden>
+                <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.7" />
+                <path
+                  d="M10 1.8v2.1M10 16.1v2.1M1.8 10h2.1M16.1 10h2.1M4.2 4.2l1.5 1.5M14.3 14.3l1.5 1.5M15.8 4.2l-1.5 1.5M5.7 14.3l-1.5 1.5"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`theme-switch-option ${theme === 'dark' ? 'active' : ''}`}
+              aria-pressed={theme === 'dark'}
+              aria-label="Use dark theme"
+              title="Dark theme"
+              data-theme-option="dark"
+              onClick={() => onThemeChange('dark')}
+            >
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden>
+                <path
+                  d="M16.7 12.3A7.2 7.2 0 0 1 7.7 3.3a7.3 7.3 0 1 0 9 9Z"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
+        ) : null}
+
+        {onToggleAgentMode ? (
+          <AgentModeDock active={agentMode} thought={agentThought} onToggle={onToggleAgentMode} />
+        ) : null}
+
         {gwOpen && (
-          <div
-            role="dialog"
-            aria-label="Gateway Monitor"
-            style={{
-              position: 'fixed',
-              top: '58px',
-              right: '16px',
-              zIndex: 1200,
-              width: '360px',
-              maxWidth: 'calc(100vw - 32px)',
-              background: '#111827',
-              color: '#f3f4f6',
-              border: '1px solid #374151',
-              borderRadius: '10px',
-              padding: '12px',
-              boxShadow: '0 12px 30px rgba(0,0,0,0.4)',
-              fontSize: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+          <div role="dialog" aria-label="Gateway Monitor" className="gateway-popover">
+            <div className="gateway-head">
               <strong>Gateway #{gwStatus?.gateway_id ?? 0} Monitor</strong>
-              <span style={{ color: gwStatus?.ble_connected ? '#4ade80' : '#f87171' }}>
+              <span className={`gateway-ble ${gwStatus?.ble_connected ? 'connected' : 'disconnected'}`}>
                 BLE: {gwStatus == null ? '…' : gwStatus.ble_connected ? 'Connected' : 'Disconnected'}
               </span>
             </div>
-            <div style={{ opacity: 0.8, marginBottom: '8px' }}>
+            <div className="gateway-meta">
               Buffered packets: {gwStatus?.recent_packets ?? 0} · Online nodes: {onlineCount}/{nodes.length}
             </div>
-            <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
+            <div className="gateway-list">
               {gwPackets.length === 0 ? (
-                <div style={{ opacity: 0.65 }}>No packets logged yet.</div>
+                <div className="gateway-empty">No packets logged yet.</div>
               ) : (
                 gwPackets.map((pkt, idx) => (
-                  <div
-                    key={`${pkt.ts}-${idx}`}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '54px 66px 46px 1fr',
-                      gap: '6px',
-                      padding: '4px 6px',
-                      borderRadius: '6px',
-                      background: 'rgba(255,255,255,0.05)',
-                      fontFamily: 'monospace',
-                    }}
-                  >
+                  <div key={`${pkt.ts}-${idx}`} className="gateway-row">
                     <span>{pkt.direction === 'uplink' ? 'UP' : 'DOWN'}</span>
                     <span>{pkt.type}</span>
                     <span>n{pkt.origin ?? '-'}</span>
-                    <span style={{ textAlign: 'right', opacity: 0.9 }}>{pkt.status}</span>
+                    <span className="gateway-row-status">{pkt.status}</span>
                   </div>
                 ))
               )}

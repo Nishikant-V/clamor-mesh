@@ -107,7 +107,8 @@ static ChatSlot *findChat(uint32_t msgId, bool fromUser) {
 }
 
 static void addChat(uint16_t userId, uint32_t msgId, uint32_t replyTo, bool fromUser, const char *sender,
-                    const char *text) {
+                    const char *text, bool audio = false, uint32_t voiceId = 0,
+                    uint8_t codec = 0, uint16_t durationS = 0) {
   ChatSlot &c = chat[chatNext];
   chatNext = (chatNext + 1) % CHAT_LEN;
   c.used = true;
@@ -117,6 +118,10 @@ static void addChat(uint16_t userId, uint32_t msgId, uint32_t replyTo, bool from
   c.e.replyTo = replyTo;
   c.e.fromUser = fromUser;
   c.e.delivered = false;
+  c.e.audio = audio;
+  c.e.voiceId = voiceId;
+  c.e.codec = codec;
+  c.e.durationS = durationS;
   strlcpy(c.e.sender, sender, SENDER_LEN);
   strlcpy(c.e.text, text, MESSAGE_LEN);
 }
@@ -130,6 +135,35 @@ uint32_t nodeSendReply(uint16_t userId, uint32_t replyTo, const char *text) {
   xSemaphoreTake(lock, portMAX_DELAY);
   uint32_t id = sendWithRetries(p).msg_id;
   addChat(userId, id, replyTo, true, "You", text);
+  xSemaphoreGive(lock);
+  return id;
+}
+
+uint32_t nodeSendAudioMeta(uint16_t userId, uint32_t replyTo, uint8_t codec,
+                           uint8_t chunkCount, uint16_t durationS) {
+  Packet p = newPacket(PKT_AUDIO_META);
+  p.user_id = userId;
+  p.ref_id = replyTo;
+  p.category = codec;
+  p.people = chunkCount;
+  p.accuracy_m = durationS;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  uint32_t id = sendWithRetries(p).msg_id;
+  addChat(userId, id, replyTo, true, "You", "Voice message", true, id, codec, durationS);
+  xSemaphoreGive(lock);
+  return id;
+}
+
+uint32_t nodeSendAudioChunk(uint16_t userId, uint32_t voiceId, uint16_t index,
+                            const uint8_t *data, uint8_t length) {
+  Packet p = newPacket(PKT_AUDIO_CHUNK);
+  p.user_id = userId;
+  p.ref_id = voiceId;
+  p.accuracy_m = index;
+  p.people = length;
+  memcpy(p.message, data, length);
+  xSemaphoreTake(lock, portMAX_DELAY);
+  uint32_t id = sendWithRetries(p).msg_id;
   xSemaphoreGive(lock);
   return id;
 }
@@ -241,6 +275,46 @@ static bool handleRx(RxItem &item) {
       mack.category = 1;  // stage: 1 = node_received
       transmit(mack);
       Serial.printf("[msg_ack] sent for %08X\n", p.msg_id);
+    }
+    if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
+  }
+
+  // Voice metadata/chunks are written to LittleFS by web.cpp as they arrive.
+  // Relays still forward them below; only the targeted access node stores them.
+  // people == 0 means notification only: the recording lives on the laptop and
+  // the phone fetches it over HTTP; no audio chunks travel over ESP-NOW.
+  if (p.type == PKT_AUDIO_META && (p.target == NODE_ID || p.target == TARGET_ALL)) {
+    if (p.people == 0) {
+      if (!findChat(p.msg_id, false)) {
+        addChat(p.user_id, p.msg_id, p.ref_id, false, "Portal", "Voice message", true, p.msg_id,
+                p.category, p.accuracy_m);
+        triggerSosAlert(true);
+      }
+      Packet mack = newPacket(PKT_MSG_ACK);
+      mack.ref_id = p.msg_id;
+      mack.user_id = p.user_id;
+      mack.category = 1;  // stage: voice notification received by target node
+      transmit(mack);
+    } else if (nodePrepareIncomingAudio(p.user_id, p.msg_id, p.category, p.people, p.accuracy_m)) {
+      addChat(p.user_id, p.msg_id, p.ref_id, false, "Portal", "Voice message", true, p.msg_id,
+              p.category, p.accuracy_m);
+      Packet mack = newPacket(PKT_MSG_ACK);
+      mack.ref_id = p.msg_id;
+      mack.user_id = p.user_id;
+      mack.category = 2;  // stage: complete audio file written on target node
+      transmit(mack);
+    }
+    if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
+  }
+  if (p.type == PKT_AUDIO_CHUNK && (p.target == NODE_ID || p.target == TARGET_ALL)) {
+    if (nodeStoreIncomingAudioChunk(p.user_id, p.category, p.ref_id, p.accuracy_m,
+                                    (const uint8_t *)p.message, p.people)) {
+      addChat(p.user_id, p.ref_id, 0, false, "Portal", "Voice message", true, p.ref_id, p.category, 0);
+      Packet mack = newPacket(PKT_MSG_ACK);
+      mack.ref_id = p.ref_id;
+      mack.user_id = p.user_id;
+      mack.category = 2;  // stage: complete audio file written on target node
+      transmit(mack);
     }
     if (p.target == NODE_ID) return false;  // it was only for us: no need to pass it on
   }

@@ -27,12 +27,12 @@ export const RESPONDER_LABEL: Record<AiResponder, string> = {
   coast_guard: 'Coast Guard',
 }
 
-/** Muted fill / text pairs for pill badges */
+/** Theme-aware fill / text pairs for pill badges (tokens live in index.css). */
 export const RESPONDER_COLOR: Record<AiResponder, { bg: string; fg: string }> = {
-  medical_ems: { bg: '#1e3a4f', fg: '#8ec8ef' },
-  fire_rescue: { bg: '#4a2e1c', fg: '#f0a86e' },
-  law_enforcement: { bg: '#2e3540', fg: '#b8c4d4' },
-  technical_sar: { bg: '#3f3520', fg: '#e0c56a' },
-  humanitarian_care: { bg: '#1c3a36', fg: '#7dccc0' },
-  coast_guard: { bg: '#1a3a42', fg: '#6ec8d8' },
+  medical_ems: { bg: 'var(--responder-medical-bg)', fg: 'var(--responder-medical-fg)' },
+  fire_rescue: { bg: 'var(--responder-fire-bg)', fg: 'var(--responder-fire-fg)' },
+  law_enforcement: { bg: 'var(--responder-law-bg)', fg: 'var(--responder-law-fg)' },
+  technical_sar: { bg: 'var(--responder-sar-bg)', fg: 'var(--responder-sar-fg)' },
+  humanitarian_care: { bg: 'var(--responder-care-bg)', fg: 'var(--responder-care-fg)' },
+  coast_guard: { bg: 'var(--responder-coast-bg)', fg: 'var(--responder-coast-fg)' },
 }

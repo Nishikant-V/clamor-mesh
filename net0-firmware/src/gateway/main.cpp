@@ -123,6 +123,8 @@ static void flood(Packet &p) {
   sendPacket(p);
   if (p.type == PKT_ACK)
     Serial.printf("[ack] flooding %08X attempt %u (acks %08X)\n", p.msg_id, p.attempt, p.ref_id);
+  else if (p.type == PKT_AUDIO_META || p.type == PKT_AUDIO_CHUNK)
+    Serial.printf("[audio] flooding %s %08X attempt %u voice %08X\n", typeName(p.type), p.msg_id, p.attempt, p.ref_id);
   else
     Serial.printf("[msg] flooding %08X attempt %u -> node %u, user %u\n", p.msg_id, p.attempt, p.target, p.user_id);
 }
@@ -198,6 +200,21 @@ static void startMessage(const uint8_t *frame) {
   floodRepeated(p, MESSAGE_SENDS, MESSAGE_RESEND_MS);
 }
 
+// Audio packet generation/reassembly remains a backend concern. The gateway
+// only moves already-framed chunks between BLE and ESP-NOW; relays provide the
+// normal multi-hop forwarding.
+static void startAudio(Packet &p) {
+  if (p.type != PKT_AUDIO_META && p.type != PKT_AUDIO_CHUNK) return;
+  p.last_hop = NODE_ID;
+  p.ttl = DEFAULT_TTL;
+  if (!p.path_len) {
+    p.path_len = 1;
+    p.path[0] = NODE_ID;
+  }
+  Serial.printf("[audio] backend -> mesh %s %08X voice %08X\n", typeName(p.type), p.msg_id, p.ref_id);
+  floodRepeated(p, AUDIO_SENDS, AUDIO_RESEND_MS);
+}
+
 static void handleRx(RxItem &item) {
   Packet &p = item.pkt;
   if (!isValid(p)) return;
@@ -261,6 +278,8 @@ void loop() {
 
   static uint8_t frame[BK_MESSAGE_LEN_V2];
   while (nextBackendMessage(frame)) startMessage(frame);
+  Packet audio;
+  while (nextBackendAudio(audio)) startAudio(audio);
   resendOutgoing();
 
   if (lastMeshRx && millis() - lastMeshRx > MESH_SILENCE_MS) {
