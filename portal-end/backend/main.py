@@ -23,7 +23,7 @@ from auth import (
     authenticate_authorization_header,
     get_current_principal,
 )
-from database import Base, DATABASE_URL, engine
+from database import Base, engine
 from models import Assignment, Dispatch, EmergencyFacility, Message, NetworkEvent, Node, OutboundFrame, Report, Responder, User, VoiceMessage  # noqa: F401
 from network_monitor import reconcile_gateway_ble_state_on_startup
 from packets import esp_manager
@@ -114,8 +114,8 @@ def _prepare_database() -> None:
     metadata) is stamped at head.  Older unstamped databases are refused
     rather than silently altered.
     """
+    # URL resolution happens in alembic/env.py via database.DATABASE_URL.
     config = AlembicConfig(str(ALEMBIC_INI))
-    config.set_main_option("sqlalchemy.url", DATABASE_URL)
 
     tables = set(inspect(engine).get_table_names())
     if not tables:

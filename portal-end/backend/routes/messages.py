@@ -526,8 +526,11 @@ def update_message(
         user = db.get(User, data["user_id"])
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
-    if "reply_to" in data and msg.user_id is not None:
-        _validate_voice_report_target(db, msg.user_id, data["reply_to"] or 0)
+    if "user_id" in data or "reply_to" in data:
+        effective_user_id = data["user_id"] if "user_id" in data else msg.user_id
+        effective_reply_to = data["reply_to"] if "reply_to" in data else msg.reply_to
+        if effective_user_id is not None:
+            _validate_voice_report_target(db, effective_user_id, effective_reply_to or 0)
     for k, v in data.items():
         setattr(msg, k, v)
     db.commit()

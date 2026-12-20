@@ -22,7 +22,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_reports_resolved", "reports", ["resolved"], unique=False)
     op.execute(
-        "UPDATE reports SET resolved = 1 WHERE lower(status) IN ('resolved', 'closed')"
+        "UPDATE reports SET resolved = TRUE WHERE lower(status) IN ('resolved', 'closed')"
     )
 
 

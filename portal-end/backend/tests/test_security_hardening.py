@@ -29,10 +29,11 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from alembic.config import Config as AlembicConfig  # noqa: E402
 from alembic.script import ScriptDirectory  # noqa: E402
-from sqlalchemy import inspect, text  # noqa: E402
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
 import ai.cluster as ai_cluster  # noqa: E402
 import ai.prompts as prompt_store  # noqa: E402
+import database  # noqa: E402
 import main  # noqa: E402
 from auth import (  # noqa: E402
     auth_is_configured,
@@ -432,6 +433,39 @@ def test_message_rbac_and_audio_ownership(isolated_security_env):
     assert allowed.content == b"audio-bytes"
     assert allowed.headers["cache-control"] == "private, no-store"
     assert client.get(f"/api/messages/{other_msg}/audio", headers=RESPONDER).status_code == 200
+
+
+def test_update_message_cannot_reference_another_users_report():
+    _seed_report(7012, 42)
+    _seed_user(43, 2)
+    message_id = _seed_message(7013, 42)
+    client = _client()
+
+    both = client.patch(
+        f"/api/messages/{message_id}",
+        headers=ADMIN,
+        json={"user_id": 43, "reply_to": 7012},
+    )
+    assert both.status_code == 403, both.text
+
+    with SessionLocal() as db:
+        changed = db.get(Message, message_id)
+        changed.reply_to = 7012
+        db.commit()
+
+    moved = client.patch(
+        f"/api/messages/{message_id}",
+        headers=ADMIN,
+        json={"user_id": 43},
+    )
+    assert moved.status_code == 403, moved.text
+
+    ok = client.patch(
+        f"/api/messages/{message_id}",
+        headers=ADMIN,
+        json={"user_id": 42, "reply_to": 7012},
+    )
+    assert ok.status_code == 200, ok.text
 
 
 def test_voice_upload_auth_validation_and_ownership():
@@ -1127,3 +1161,18 @@ def test_prepare_database_refuses_incomplete_unstamped_schema():
         conn.exec_driver_sql("DROP TABLE IF EXISTS responders")
     with pytest.raises(RuntimeError, match="no Alembic version"):
         main._prepare_database()
+
+
+def test_prepare_database_supports_percent_in_database_url(tmp_path, monkeypatch):
+    db_path = tmp_path / "percent%encoded.db"
+    url = f"sqlite:///{db_path.as_posix()}"
+    custom_engine = create_engine(url)
+    monkeypatch.setattr(main, "engine", custom_engine)
+    monkeypatch.setattr(database, "DATABASE_URL", url)
+    try:
+        main._prepare_database()
+        with custom_engine.connect() as conn:
+            version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert version == _alembic_head()
+    finally:
+        custom_engine.dispose()
