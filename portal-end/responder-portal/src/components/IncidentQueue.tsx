@@ -7,6 +7,7 @@ import UserIncidentGroupRow from './UserIncidentGroup'
 import ChatPeek from './ChatPeek'
 import IncidentDetails from './IncidentDetails'
 import type { ResponderAssignmentController } from './ResponderAssignment'
+import type { OfflineResponderController } from './OfflineResponderDispatch'
 
 interface Props {
   incidents: Incident[]
@@ -27,6 +28,7 @@ interface Props {
   dispatchIds: string[]
   onToggleDispatch: (id: string) => void
   responderAssignment?: ResponderAssignmentController
+  offlineResponder?: OfflineResponderController
 }
 
 export default function IncidentQueue({
@@ -48,6 +50,7 @@ export default function IncidentQueue({
   dispatchIds,
   onToggleDispatch,
   responderAssignment,
+  offlineResponder,
 }: Props) {
   const [expandedUsers, setExpandedUsers] = useState<Set<number>>(() => new Set())
   const [queueCollapsed, setQueueCollapsed] = useState(false)
@@ -311,6 +314,7 @@ export default function IncidentQueue({
                 onAcknowledge={onAcknowledge}
                 onToggleDispatch={onToggleDispatch}
                 responderAssignment={responderAssignment}
+                offlineResponder={offlineResponder}
               />
             </div>
           </div>

@@ -6,6 +6,7 @@ import { leafletLayer } from 'protomaps-leaflet'
 import { PMTiles, type Source } from 'pmtiles'
 import type { AiResponder, Incident } from '../types/incident'
 import type { ResponderProfile, RouteCoordinate } from '../types/responder'
+import type { EmergencyFacility, FacilityCategory } from '../types/emergency'
 import { emergencyIconHtml } from './EmergencyIcon'
 import { AI_RESPONDERS, RESPONDER_COLOR, RESPONDER_LABEL, RESPONDER_SHORT } from '../utils/responders'
 import { loadBengaluruStreetGraph, routeDispatch, type StreetGraph } from '../utils/streetRoute'
@@ -85,6 +86,18 @@ interface Props {
   /** Changes when the map should fit the emergency plus relevant responders/route. */
   responderFitKey?: string
   onSelectResponder?: (responderId: number) => void
+  /** Locally stored emergency facilities (nearest candidates and any active dispatch). */
+  emergencyFacilities?: EmergencyFacility[]
+  selectedFacilityId?: number | null
+  /** Local road route for an offline facility preview or simulated dispatch. */
+  offlineRoute?: RouteCoordinate[] | null
+  offlineRouteCategory?: FacilityCategory | null
+  /** Animate a simulated vehicle along this route; calls onVehicleArrived once done. */
+  vehicleAnimation?: { key: string; route: RouteCoordinate[]; category: FacilityCategory } | null
+  onVehicleArrived?: (key: string) => void
+  /** Changes when the map should fit an offline facility route/dispatch. */
+  offlineFitKey?: string
+  onSelectFacility?: (facilityId: number) => void
 }
 
 interface IncidentCluster {
@@ -194,6 +207,53 @@ function responderDivIcon(button: HTMLButtonElement): L.DivIcon {
     html: button,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
+  })
+}
+
+const OFFLINE_ROUTE_COLORS: Record<FacilityCategory, { casing: string; line: string }> = {
+  hospital: { casing: '#4d1520', line: '#ff7b8d' },
+  police_station: { casing: '#132d57', line: '#6fb8ff' },
+  fire_station: { casing: '#59330b', line: '#ffb05c' },
+}
+
+function facilityPoint(facility: EmergencyFacility): L.LatLngTuple | null {
+  const { lat, lon } = facility
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  return [lat, lon]
+}
+
+function facilityGlyph(category: FacilityCategory): string {
+  if (category === 'hospital') return '+'
+  if (category === 'police_station') return 'P'
+  return 'F'
+}
+
+function facilityDivIcon(button: HTMLButtonElement): L.DivIcon {
+  const size = 26
+  return L.divIcon({
+    className: 'facility-pin-host',
+    html: button,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  })
+}
+
+function vehicleDivIcon(category: FacilityCategory): L.DivIcon {
+  const host = document.createElement('div')
+  host.className = `dispatch-vehicle-host ${category}`
+  const badge = document.createElement('span')
+  badge.className = 'dispatch-vehicle-badge'
+  badge.textContent = category === 'hospital' ? '🚑' : category === 'police_station' ? '🚓' : '🚒'
+  const tag = document.createElement('span')
+  tag.className = 'dispatch-vehicle-tag'
+  tag.textContent = 'SIMULATED'
+  host.append(badge, tag)
+  return L.divIcon({
+    className: 'dispatch-vehicle-marker',
+    html: host,
+    iconSize: [64, 30],
+    iconAnchor: [15, 15],
   })
 }
 
@@ -1047,6 +1107,14 @@ export default function IncidentMap({
   assignmentRoute = null,
   responderFitKey = '',
   onSelectResponder,
+  emergencyFacilities = [],
+  selectedFacilityId = null,
+  offlineRoute = null,
+  offlineRouteCategory = null,
+  vehicleAnimation = null,
+  onVehicleArrived,
+  offlineFitKey = '',
+  onSelectFacility,
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -1060,6 +1128,17 @@ export default function IncidentMap({
   const clusterLayerRef = useRef<L.LayerGroup | null>(null)
   const routeLayerRef = useRef<L.LayerGroup | null>(null)
   const assignmentRouteLayerRef = useRef<L.LayerGroup | null>(null)
+  const offlineRouteLayerRef = useRef<L.LayerGroup | null>(null)
+  const facilityLayerRef = useRef<L.LayerGroup | null>(null)
+  const vehicleLayerRef = useRef<L.LayerGroup | null>(null)
+  const facilityMarkersRef = useRef<Map<number, L.Marker>>(new Map())
+  const offlineFitKeyRef = useRef<string | null>(null)
+  const onVehicleArrivedRef = useRef(onVehicleArrived)
+  const onSelectFacilityRef = useRef(onSelectFacility)
+  const vehicleAnimationRef = useRef(vehicleAnimation)
+  onVehicleArrivedRef.current = onVehicleArrived
+  onSelectFacilityRef.current = onSelectFacility
+  vehicleAnimationRef.current = vehicleAnimation
   const responderLayerRef = useRef<L.LayerGroup | null>(null)
   const responderMarkersRef = useRef<Map<number, { marker: L.Marker; button: HTMLButtonElement }>>(new Map())
   const responderFitKeyRef = useRef<string | null>(null)
@@ -1352,6 +1431,9 @@ export default function IncidentMap({
     // Route under the pins; the portal marker sits above both.
     routeLayerRef.current = L.layerGroup().addTo(map)
     assignmentRouteLayerRef.current = L.layerGroup().addTo(map)
+    offlineRouteLayerRef.current = L.layerGroup().addTo(map)
+    facilityLayerRef.current = L.layerGroup().addTo(map)
+    vehicleLayerRef.current = L.layerGroup().addTo(map)
     responderLayerRef.current = L.layerGroup().addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     deviceLayerRef.current = L.layerGroup().addTo(map)
@@ -1422,6 +1504,11 @@ export default function IncidentMap({
       layerRef.current = null
       routeLayerRef.current = null
       assignmentRouteLayerRef.current = null
+      offlineRouteLayerRef.current = null
+      facilityLayerRef.current = null
+      vehicleLayerRef.current = null
+      facilityMarkersRef.current.clear()
+      offlineFitKeyRef.current = null
       responderLayerRef.current = null
       responderMarkersRef.current.clear()
       responderFitKeyRef.current = null
@@ -1763,6 +1850,158 @@ export default function IncidentMap({
     }).addTo(layer)
   }, [assignmentRoute, theme])
 
+  // Offline emergency facility markers with distinct category pins and labels.
+  const facilitySignature =
+    emergencyFacilities
+      .map(
+        facility =>
+          `${facility.id}:${facility.category}:${facility.lat}:${facility.lon}:${facility.name}`,
+      )
+      .join('|') + `#${selectedFacilityId ?? ''}`
+  useEffect(() => {
+    const layer = facilityLayerRef.current
+    if (!layer) return
+    layer.clearLayers()
+    facilityMarkersRef.current.clear()
+    for (const facility of emergencyFacilities) {
+      const point = facilityPoint(facility)
+      if (!point) continue
+      const isSelected = selectedFacilityId === facility.id
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = `facility-pin ${facility.category}${isSelected ? ' selected' : ''}`.trim()
+      const title = `${facility.category_label}: ${facility.name}${
+        facility.address ? ` · ${facility.address}` : ''
+      }${facility.phone ? ` · ${facility.phone}` : ''}`
+      button.title = title
+      button.setAttribute('aria-label', title)
+      const glyph = document.createElement('span')
+      glyph.className = 'facility-glyph'
+      glyph.textContent = facilityGlyph(facility.category)
+      const label = document.createElement('span')
+      label.className = 'facility-label'
+      label.textContent = facility.name
+      button.append(glyph, label)
+      button.addEventListener('click', event => {
+        event.stopPropagation()
+        onSelectFacilityRef.current?.(facility.id)
+      })
+      const marker = L.marker(point, {
+        icon: facilityDivIcon(button),
+        keyboard: false,
+        zIndexOffset: isSelected ? 1100 : 300,
+      }).addTo(layer)
+      marker.getElement()?.addEventListener('click', event => event.stopPropagation())
+      facilityMarkersRef.current.set(facility.id, marker)
+    }
+  }, [facilitySignature])
+
+  // Selected facility route or saved simulated dispatch route on the local graph.
+  useEffect(() => {
+    const layer = offlineRouteLayerRef.current
+    if (!layer) return
+    layer.clearLayers()
+    if (!offlineRoute || offlineRoute.length < 2) return
+    const path: L.LatLngTuple[] = []
+    for (const point of offlineRoute) {
+      if (!Array.isArray(point) || point.length < 2) continue
+      const lat = point[0]
+      const lon = point[1]
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+      if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue
+      path.push([lat, lon])
+    }
+    if (path.length < 2) return
+    const category = offlineRouteCategory ?? 'hospital'
+    const colors = OFFLINE_ROUTE_COLORS[category]
+    L.polyline(path, {
+      color: colors.casing,
+      weight: 10,
+      opacity: 0.6,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(layer)
+    L.polyline(path, {
+      color: colors.line,
+      weight: 4.5,
+      opacity: 0.98,
+      lineCap: 'round',
+      lineJoin: 'round',
+      dashArray: '3 10',
+      className: 'offline-dispatch-route',
+      interactive: false,
+    }).addTo(layer)
+  }, [offlineRoute, offlineRouteCategory, theme])
+
+  // Animate a simulated vehicle along the dispatch route.
+  const vehicleKey = vehicleAnimation?.key ?? ''
+  useEffect(() => {
+    const map = mapRef.current
+    const layer = vehicleLayerRef.current
+    if (!map || !layer) return
+    layer.clearLayers()
+    const animation = vehicleAnimationRef.current
+    if (!vehicleKey || !animation || animation.route.length < 2) return
+    const path: L.LatLngTuple[] = []
+    for (const point of animation.route) {
+      if (!Array.isArray(point) || point.length < 2) continue
+      const lat = point[0]
+      const lon = point[1]
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+      if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue
+      path.push([lat, lon])
+    }
+    if (path.length < 2) return
+    const marker = L.marker(path[0], {
+      icon: vehicleDivIcon(animation.category),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 2200,
+    }).addTo(layer)
+    const segmentMeters: number[] = []
+    let total = 0
+    for (let index = 1; index < path.length; index += 1) {
+      total += distanceMeters(path[index - 1], path[index])
+      segmentMeters.push(total)
+    }
+    if (!Number.isFinite(total) || total <= 0) {
+      onVehicleArrivedRef.current?.(animation.key)
+      return () => {
+        layer.removeLayer(marker)
+      }
+    }
+    const duration = Math.min(9000, Math.max(4500, total / 18))
+    let frame = 0
+    let startedAt: number | null = null
+    const positionAt = (progress: number): L.LatLngTuple => {
+      const target = progress * total
+      let index = 1
+      while (index < segmentMeters.length && segmentMeters[index] < target) index += 1
+      const previousTotal = index >= 2 ? segmentMeters[index - 2] : 0
+      const segment = segmentMeters[index - 1] - previousTotal
+      const local = segment > 0 ? (target - previousTotal) / segment : 0
+      const from = path[index - 1]
+      const to = path[Math.min(index, path.length - 1)]
+      return [from[0] + (to[0] - from[0]) * local, from[1] + (to[1] - from[1]) * local]
+    }
+    const tick = (now: number) => {
+      if (startedAt == null) startedAt = now
+      const progress = Math.min(1, (now - startedAt) / duration)
+      marker.setLatLng(positionAt(progress))
+      if (progress < 1) {
+        frame = window.requestAnimationFrame(tick)
+        return
+      }
+      onVehicleArrivedRef.current?.(animation.key)
+    }
+    frame = window.requestAnimationFrame(tick)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      layer.removeLayer(marker)
+    }
+  }, [vehicleKey])
+
   // Selection highlight only — no marker teardown.
   useEffect(() => {
     const order = new Map(dispatchOrder.map((id, index) => [id, index + 1]))
@@ -1931,6 +2170,48 @@ export default function IncidentMap({
     assignmentRoute,
   ])
 
+  // Fit the map to an offline facility search, selected route preview or simulated dispatch.
+  useEffect(() => {
+    if (!offlineFitKey) {
+      offlineFitKeyRef.current = null
+      return
+    }
+    if (offlineFitKeyRef.current === offlineFitKey) return
+    const map = mapRef.current
+    if (!map) return
+    const points: L.LatLngTuple[] = []
+    const incident = incidents.find(item => item.id === selectedId)
+    if (incident) {
+      const point = coordinates(incident)
+      if (point) points.push(point)
+    }
+    for (const facility of emergencyFacilities) {
+      if (selectedFacilityId != null && facility.id !== selectedFacilityId) continue
+      const point = facilityPoint(facility)
+      if (point) points.push(point)
+    }
+    if (offlineRoute) {
+      for (const point of offlineRoute) {
+        if (!Array.isArray(point) || point.length < 2) continue
+        const lat = point[0]
+        const lon = point[1]
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue
+        points.push([lat, lon])
+      }
+    }
+    if (!points.length) return
+    offlineFitKeyRef.current = offlineFitKey
+    window.requestAnimationFrame(() => fitCoordinates(points))
+  }, [
+    offlineFitKey,
+    incidents,
+    selectedId,
+    emergencyFacilities,
+    selectedFacilityId,
+    offlineRoute,
+  ])
+
   function fitIncidents() {
     fitCoordinates(
       incidents.flatMap(incident => {
@@ -1972,6 +2253,12 @@ export default function IncidentMap({
         </span>
         <span>
           <i className="map-legend-line" aria-hidden /> Road route
+        </span>
+        <span>
+          <i className="map-legend-facility" aria-hidden>+</i> Emergency facility
+        </span>
+        <span>
+          <i className="map-legend-line offline" aria-hidden /> Offline dispatch route
         </span>
         <span className="map-coverage-chip" title={OFFLINE_MAP_COVERAGE_NOTE}>
           <i className="map-coverage-dot" aria-hidden /> {OFFLINE_MAP_COVERAGE_LABEL}

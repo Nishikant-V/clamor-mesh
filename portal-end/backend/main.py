@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from database import Base, engine
-from models import Assignment, Message, NetworkEvent, Node, OutboundFrame, Report, Responder, User, VoiceMessage  # noqa: F401
+from models import Assignment, Dispatch, EmergencyFacility, Message, NetworkEvent, Node, OutboundFrame, Report, Responder, User, VoiceMessage  # noqa: F401
 from network_monitor import reconcile_gateway_ble_state_on_startup
 from packets import esp_manager
 from packets.packet_handler import mark_stale_nodes_offline
@@ -25,6 +25,7 @@ from packets.packet_handler import mark_stale_nodes_offline
 from routes import (
     ai_router,
     debug_router,
+    emergency_router,
     messages_router,
     network_router,
     nodes_router,
@@ -60,6 +61,20 @@ CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+# Allow browsers opened on any private/LAN IPv4 (the laptop address can change
+# between networks/restarts) as well as the local portal hostnames. The frontend
+# normally uses the same-origin Vite /api proxy, but direct LAN API access is
+# supported without pinning a single DHCP address.
+DEFAULT_CORS_ORIGIN_REGEX = (
+    r"^https?://("
+    r"help|help\.com|www\.help\.com|localhost|127\.0\.0\.1|\[::1\]|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r")(:\d{1,5})?$"
+)
+CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", DEFAULT_CORS_ORIGIN_REGEX).strip()
 
 
 # --------------------------------------------------
@@ -177,6 +192,18 @@ async def lifespan(app: FastAPI):
     # Apply compatibility updates
     _ensure_report_columns()
 
+    # Seed bundled local emergency facilities (hospitals, police, fire stations)
+    try:
+        from database import SessionLocal
+        from services.offline_responders import ensure_facilities_seeded
+
+        with SessionLocal() as _db:
+            added = ensure_facilities_seeded(_db)
+        if added:
+            logger.info("Seeded %s local emergency facilities", added)
+    except Exception:
+        logger.exception("Offline emergency facility seeding failed")
+
     # A previous process may have stopped while BLE was still marked connected.
     try:
         if reconcile_gateway_ble_state_on_startup():
@@ -270,6 +297,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
+    allow_origin_regex=CORS_ORIGIN_REGEX or None,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -285,6 +313,7 @@ app.include_router(nodes_router)
 app.include_router(network_router)
 app.include_router(reports_router)
 app.include_router(responders_router)
+app.include_router(emergency_router)
 app.include_router(messages_router)
 app.include_router(stats_router)
 app.include_router(ai_router)

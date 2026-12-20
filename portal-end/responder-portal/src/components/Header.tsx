@@ -158,7 +158,9 @@ export default function Header({
   return (
     <header className="portal-header">
       <div className="portal-brand">
-        <h1>sos help</h1>
+        <h1>
+          <span>CLAMOR</span> <span>MESH</span>
+        </h1>
         <span className="portal-name">Responder Center</span>
       </div>
 

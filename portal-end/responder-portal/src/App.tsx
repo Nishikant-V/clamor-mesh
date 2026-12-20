@@ -23,6 +23,22 @@ import type {
   ResponderAssignmentController,
   ResponderAssignmentFlow,
 } from './components/ResponderAssignment'
+import {
+  createOfflineDispatch,
+  findNearestResponders,
+  listDispatches,
+  updateOfflineDispatchStatus,
+} from './api/emergency'
+import type {
+  DispatchRecord,
+  DispatchStatus,
+  EmergencyFacility,
+  NearestRespondersResponse,
+} from './types/emergency'
+import type {
+  OfflineResponderController,
+  OfflineResponderFlow,
+} from './components/OfflineResponderDispatch'
 import { latestMessageId, markConversationRead, totalUnread, unreadCountsByUser } from './utils/messageRead'
 import { dispatchCode } from './utils/dispatchOrder'
 import { formatArrival, orderByLocation } from './utils/streetRoute'
@@ -59,6 +75,17 @@ function App() {
   const [recommendationError, setRecommendationError] = useState<string | null>(null)
   const [assigningResponder, setAssigningResponder] = useState(false)
   const [assignmentError, setAssignmentError] = useState<string | null>(null)
+  const [nearest, setNearest] = useState<NearestRespondersResponse | null>(null)
+  const [loadingNearest, setLoadingNearest] = useState(false)
+  const [nearestError, setNearestError] = useState<string | null>(null)
+  const [selectedFacilityId, setSelectedFacilityId] = useState<number | null>(null)
+  const [dispatches, setDispatches] = useState<DispatchRecord[]>([])
+  const [activeDispatch, setActiveDispatch] = useState<DispatchRecord | null>(null)
+  const [loadingDispatches, setLoadingDispatches] = useState(false)
+  const [creatingDispatch, setCreatingDispatch] = useState(false)
+  const [dispatchError, setDispatchError] = useState<string | null>(null)
+  const dispatchAdvanceRef = useRef<Set<string>>(new Set())
+  const dispatchTimeoutRef = useRef<number | null>(null)
   const activeReportIdRef = useRef<number | null>(null)
   const devicePosition = useDeviceLocation()
   const { theme, setTheme } = useTheme()
@@ -101,6 +128,50 @@ function App() {
       })
       .finally(() => {
         if (!cancelled) setLoadingAssignment(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedReportId])
+
+  // Reset offline responder discovery and restore saved simulated dispatch records
+  // whenever the selected report changes (or the portal is refreshed).
+  useEffect(() => {
+    const reportId =
+      selectedReportId != null && Number.isFinite(selectedReportId) ? selectedReportId : null
+    setNearest(null)
+    setLoadingNearest(false)
+    setNearestError(null)
+    setSelectedFacilityId(null)
+    setDispatches([])
+    setActiveDispatch(null)
+    setLoadingDispatches(false)
+    setCreatingDispatch(false)
+    setDispatchError(null)
+    dispatchAdvanceRef.current = new Set()
+    if (dispatchTimeoutRef.current != null) {
+      window.clearTimeout(dispatchTimeoutRef.current)
+      dispatchTimeoutRef.current = null
+    }
+    if (reportId == null) return
+    let cancelled = false
+    setLoadingDispatches(true)
+    listDispatches(reportId)
+      .then(rows => {
+        if (cancelled) return
+        const saved = Array.isArray(rows) ? rows : []
+        setDispatches(saved)
+        const latest = saved[0] ?? null
+        if (latest && latest.report_id === reportId) {
+          setActiveDispatch(latest)
+          setSelectedFacilityId(latest.facility_id)
+        }
+      })
+      .catch(err => {
+        if (!cancelled) setDispatchError(responderFlowError(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDispatches(false)
       })
     return () => {
       cancelled = true
@@ -441,6 +512,139 @@ function App() {
     }
   }
 
+  function applyDispatchRecord(updated: DispatchRecord) {
+    setDispatches(current => {
+      const next = [updated, ...current.filter(item => item.id !== updated.id)]
+      next.sort((left, right) => right.id - left.id)
+      return next
+    })
+    setActiveDispatch(current =>
+      current == null || current.id === updated.id ? updated : current,
+    )
+  }
+
+  async function transitionOfflineDispatch(
+    dispatchId: number,
+    status: Extract<DispatchStatus, 'in_progress' | 'completed'>,
+    reportId: number,
+  ) {
+    if (activeReportIdRef.current !== reportId) return
+    try {
+      const updated = await updateOfflineDispatchStatus(dispatchId, status)
+      if (activeReportIdRef.current !== updated.report_id) return
+      applyDispatchRecord(updated)
+    } catch (err) {
+      if (activeReportIdRef.current === reportId) {
+        setDispatchError(responderFlowError(err))
+      }
+    }
+  }
+
+  // Drive the persisted offline dispatch state machine:
+  // dispatch_initiated -> in_progress (with vehicle animation) -> completed.
+  useEffect(() => {
+    const record = activeDispatch
+    const reportId = selectedReportId
+    if (!record || reportId == null || record.report_id !== reportId) return
+    if (record.status === 'dispatch_initiated') {
+      const key = `${record.id}:initiated`
+      if (dispatchAdvanceRef.current.has(key)) return
+      dispatchAdvanceRef.current.add(key)
+      const timer = window.setTimeout(() => {
+        void transitionOfflineDispatch(record.id, 'in_progress', reportId)
+      }, 850)
+      return () => window.clearTimeout(timer)
+    }
+    if (record.status === 'in_progress') {
+      dispatchAdvanceRef.current.add(`${record.id}:in_progress`)
+      if (dispatchTimeoutRef.current != null) {
+        window.clearTimeout(dispatchTimeoutRef.current)
+      }
+      // Fallback completion if the map canvas cannot run the vehicle animation.
+      dispatchTimeoutRef.current = window.setTimeout(() => {
+        dispatchTimeoutRef.current = null
+        void transitionOfflineDispatch(record.id, 'completed', reportId)
+      }, 12000)
+      return () => {
+        if (dispatchTimeoutRef.current != null) {
+          window.clearTimeout(dispatchTimeoutRef.current)
+          dispatchTimeoutRef.current = null
+        }
+      }
+    }
+  }, [activeDispatch, selectedReportId])
+
+  async function findOfflineResponders() {
+    const reportId = activeReportIdRef.current
+    if (reportId == null) return
+    setLoadingNearest(true)
+    setNearestError(null)
+    setDispatchError(null)
+    try {
+      const result = await findNearestResponders(reportId)
+      if (activeReportIdRef.current !== reportId) return
+      setNearest(result)
+      const first = result.candidates[0] ?? null
+      if (first) {
+        setSelectedFacilityId(current =>
+          current != null && result.candidates.some(item => item.facility_id === current)
+            ? current
+            : first.facility_id,
+        )
+      }
+    } catch (err) {
+      if (activeReportIdRef.current !== reportId) return
+      setNearest(null)
+      setNearestError(responderFlowError(err))
+    } finally {
+      if (activeReportIdRef.current === reportId) setLoadingNearest(false)
+    }
+  }
+
+  function selectOfflineFacility(facilityId: number) {
+    setSelectedFacilityId(facilityId)
+    setDispatchError(null)
+    setActiveDispatch(current =>
+      current && current.status === 'completed' && current.facility_id !== facilityId
+        ? null
+        : current,
+    )
+  }
+
+  async function dispatchOfflineFacility() {
+    const reportId = activeReportIdRef.current
+    const facilityId = selectedFacilityId
+    if (reportId == null || facilityId == null || creatingDispatch) return
+    setCreatingDispatch(true)
+    setDispatchError(null)
+    try {
+      const record = await createOfflineDispatch(reportId, facilityId)
+      if (activeReportIdRef.current !== reportId) return
+      dispatchAdvanceRef.current.delete(`${record.id}:initiated`)
+      dispatchAdvanceRef.current.delete(`${record.id}:in_progress`)
+      applyDispatchRecord(record)
+      setSelectedFacilityId(record.facility_id)
+    } catch (err) {
+      if (activeReportIdRef.current === reportId) {
+        setDispatchError(responderFlowError(err))
+      }
+    } finally {
+      if (activeReportIdRef.current === reportId) setCreatingDispatch(false)
+    }
+  }
+
+  function handleVehicleArrived(key: string) {
+    const record = activeDispatch
+    const reportId = activeReportIdRef.current
+    if (!record || reportId == null || record.report_id !== reportId) return
+    if (!key.startsWith(`${record.id}:`)) return
+    if (record.status !== 'in_progress') return
+    const completedKey = `${record.id}:completed-requested`
+    if (dispatchAdvanceRef.current.has(completedKey)) return
+    dispatchAdvanceRef.current.add(completedKey)
+    void transitionOfflineDispatch(record.id, 'completed', reportId)
+  }
+
   function expandAgentUser(userId: number) {
     setAgentExpandedUsers(current => (current.includes(userId) ? current : [...current, userId]))
   }
@@ -547,6 +751,69 @@ function App() {
       void refresh(true)
     },
   }
+  const activeOfflineDispatch =
+    activeDispatch && selectedIncident && activeDispatch.report_id === Number(selectedIncident.id)
+      ? activeDispatch
+      : null
+  const offlineResponderFlow: OfflineResponderFlow = {
+    loadingNearest,
+    nearestError,
+    nearest:
+      nearest && selectedIncident && nearest.report_id === Number(selectedIncident.id) ? nearest : null,
+    selectedFacilityId,
+    loadingDispatches,
+    dispatchError,
+    creatingDispatch,
+    activeDispatch: activeOfflineDispatch,
+    dispatches,
+  }
+  const offlineResponderController: OfflineResponderController = {
+    flow: offlineResponderFlow,
+    onFindNearest: () => {
+      void findOfflineResponders()
+    },
+    onSelectFacility: selectOfflineFacility,
+    onDispatch: () => {
+      void dispatchOfflineFacility()
+    },
+  }
+  const visibleNearest = offlineResponderFlow.nearest
+  const offlineFacilities: EmergencyFacility[] = []
+  const seenFacilityIds = new Set<number>()
+  for (const candidate of visibleNearest?.candidates ?? []) {
+    if (seenFacilityIds.has(candidate.facility.id)) continue
+    seenFacilityIds.add(candidate.facility.id)
+    offlineFacilities.push(candidate.facility)
+  }
+  if (activeOfflineDispatch && !seenFacilityIds.has(activeOfflineDispatch.facility.id)) {
+    seenFacilityIds.add(activeOfflineDispatch.facility.id)
+    offlineFacilities.push(activeOfflineDispatch.facility)
+  }
+  const selectedOfflineCandidate =
+    visibleNearest?.candidates.find(candidate => candidate.facility_id === selectedFacilityId) ??
+    null
+  const offlineRoute =
+    selectedOfflineCandidate?.route_geometry ?? activeOfflineDispatch?.route_geometry ?? null
+  const offlineRouteCategory =
+    selectedOfflineCandidate?.category ?? activeOfflineDispatch?.responder_category ?? null
+  const offlineVehicleAnimation =
+    activeOfflineDispatch?.status === 'in_progress'
+      ? {
+          key: `${activeOfflineDispatch.id}:in_progress`,
+          route: activeOfflineDispatch.route_geometry,
+          category: activeOfflineDispatch.responder_category,
+        }
+      : null
+  const offlineFitKey =
+    selectedReportId != null &&
+    (visibleNearest || activeOfflineDispatch || selectedFacilityId != null)
+      ? [
+          selectedReportId,
+          visibleNearest?.candidates.map(candidate => candidate.facility_id).join(',') ?? '',
+          selectedFacilityId ?? '',
+          activeOfflineDispatch?.id ?? '',
+        ].join('|')
+      : ''
   const recommendedResponderIds = activeRecommendations
     ? activeRecommendations.candidates.map(candidate => candidate.responder_id)
     : []
@@ -633,6 +900,7 @@ function App() {
                 dispatchIds={dispatchIds}
                 onToggleDispatch={toggleDispatch}
                 responderAssignment={responderAssignmentController}
+                offlineResponder={offlineResponderController}
               />
               <IncidentMap
                 theme={theme}
@@ -652,6 +920,14 @@ function App() {
                 assignmentRoute={assignmentRoute}
                 responderFitKey={responderFitKey}
                 onSelectResponder={selectResponder}
+                emergencyFacilities={offlineFacilities}
+                selectedFacilityId={selectedFacilityId}
+                offlineRoute={offlineRoute}
+                offlineRouteCategory={offlineRouteCategory}
+                vehicleAnimation={offlineVehicleAnimation}
+                onVehicleArrived={handleVehicleArrived}
+                offlineFitKey={offlineFitKey}
+                onSelectFacility={selectOfflineFacility}
               />
               </div>
               {dispatchIncidents.length > 0 ? (

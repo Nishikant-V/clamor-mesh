@@ -7,10 +7,11 @@ import { incidentCoordinates, incidentPlace, hasIncidentLocation } from '../util
 import EmergencyIcon from './EmergencyIcon'
 import IncidentVoiceMessages from './IncidentVoiceMessages'
 import PriorityMeter from './PriorityMeter'
-import ResponderAssignment, {
-  type ResponderAssignmentController,
-} from './ResponderAssignment'
 import ResponderPills from './ResponderPills'
+import type { ResponderAssignmentController } from './ResponderAssignment'
+import OfflineResponderDispatch, {
+  type OfflineResponderController,
+} from './OfflineResponderDispatch'
 
 function needLabel(name: string): string {
   if (name === 'meds') return 'Medication'
@@ -33,12 +34,14 @@ export default function IncidentDetails({
   onAcknowledge,
   onToggleDispatch,
   responderAssignment,
+  offlineResponder,
 }: {
   incident: Incident
   inDispatch?: boolean
   onAcknowledge: (id: string) => void
   onToggleDispatch?: (id: string) => void
   responderAssignment?: ResponderAssignmentController
+  offlineResponder?: OfflineResponderController
 }) {
   const now = useNow()
   const reported = formatRelativeTime(incident.arrivedAt, now)
@@ -112,8 +115,12 @@ export default function IncidentDetails({
           )}
         </section>
 
-        {responderAssignment ? (
-          <ResponderAssignment incident={incident} controller={responderAssignment} />
+        {offlineResponder ? (
+          <OfflineResponderDispatch
+            incident={incident}
+            controller={offlineResponder}
+            responderAssignment={responderAssignment}
+          />
         ) : null}
 
         <section className="detail-block">

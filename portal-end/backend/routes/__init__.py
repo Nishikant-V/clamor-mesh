@@ -1,4 +1,5 @@
 from .ai import router as ai_router
+from .emergency import router as emergency_router
 from .reports import router as reports_router
 from .responders import router as responders_router
 from .nodes import router as nodes_router
@@ -10,6 +11,7 @@ from .debug import router as debug_router
 
 __all__ = [
     "ai_router",
+    "emergency_router",
     "reports_router",
     "responders_router",
     "nodes_router",

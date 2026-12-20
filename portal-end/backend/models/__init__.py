@@ -1,3 +1,4 @@
+from models.emergency import Dispatch, EmergencyFacility
 from models.message import Message, VoiceMessage
 from models.network_event import NetworkEvent
 from models.node import Node
@@ -16,4 +17,6 @@ __all__ = [
     "OutboundFrame",
     "Responder",
     "Assignment",
+    "EmergencyFacility",
+    "Dispatch",
 ]

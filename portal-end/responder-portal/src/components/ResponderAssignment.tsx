@@ -142,11 +142,7 @@ export default function ResponderAssignment({
   }
 
   return (
-    <section
-      className="detail-block responder-assignment"
-      aria-label="Smart responder assignment"
-    >
-      <h4>Responder assignment</h4>
+    <div className="detail-block responder-assignment">
 
       {flow.assignment ? (
         <div className="assignment-confirmation" role="status">
@@ -166,12 +162,6 @@ export default function ResponderAssignment({
         <>
           {flow.loadingAssignment ? (
             <p className="field-note">Checking for an existing assignment…</p>
-          ) : null}
-
-          {!hasReportGps ? (
-            <p className="assignment-warning" role="note">
-              This report has no GPS coordinates, so a road route cannot be calculated.
-            </p>
           ) : null}
 
           <button
@@ -299,6 +289,6 @@ export default function ResponderAssignment({
           </p>
         ) : null}
       </details>
-    </section>
+    </div>
   )
 }
