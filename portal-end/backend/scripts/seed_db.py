@@ -18,6 +18,7 @@ Teammate workflow after git pull:
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -195,10 +196,24 @@ def main():
     mode = "replace" if args.replace else "merge"
 
     if args.from_api:
+        import urllib.error
         import urllib.request
+
+        token = (os.getenv("CLAMOR_ADMIN_TOKEN") or "").strip()
+        if not token:
+            raise SystemExit(
+                "--from-api requires CLAMOR_ADMIN_TOKEN because /api/debug/export is admin-only."
+            )
         print(f"fetching {args.api_url} ...")
-        with urllib.request.urlopen(args.api_url) as r:
-            data = json.loads(r.read().decode())
+        request = urllib.request.Request(
+            args.api_url,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request) as r:
+                data = json.loads(r.read().decode())
+        except urllib.error.HTTPError as exc:
+            raise SystemExit(f"API export failed ({exc.code}): {exc.reason}") from exc
         seed(data, mode=mode)
         return
 

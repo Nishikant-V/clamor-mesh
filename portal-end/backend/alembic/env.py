@@ -1,6 +1,6 @@
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
+from sqlalchemy import create_engine
 from sqlalchemy import pool
 
 from alembic import context
@@ -16,14 +16,13 @@ if config.config_file_name is not None:
 
 # add your model's MetaData object here
 # for 'autogenerate' support
-import os
 import sys
 from pathlib import Path
 
 # ensure backend is on sys.path (for `from database import ...`)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from database import Base
+from database import Base, DATABASE_URL
 from models import (  # noqa: F401 ensure models are imported
     Assignment,
     Dispatch,
@@ -40,9 +39,9 @@ from models import (  # noqa: F401 ensure models are imported
 
 target_metadata = Base.metadata
 
-# override URL from env (DATABASE_URL) or alembic.ini
+# override URL from env (DATABASE_URL is normalized in database.py) or alembic.ini
 def get_url():
-    return os.getenv("DATABASE_URL", "sqlite:///./portal.db")
+    return DATABASE_URL
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -81,15 +80,11 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
-    # use DATABASE_URL env if set, else fallback to ini
+    # Build the engine directly from the resolved URL. Going through
+    # Alembic's Config would interpret '%' in DATABASE_URL as ConfigParser
+    # interpolation (for example a percent-encoded PostgreSQL password).
     url = get_url()
-    # inject into config for logging consistency
-    config.set_main_option("sqlalchemy.url", url)
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(url, poolclass=pool.NullPool)
 
     with connectable.connect() as connection:
         context.configure(

@@ -3,6 +3,7 @@ import os
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from auth import Principal, require_operator
 from database import get_db, utcnow
 from models.network_event import NetworkEvent
 from models.node import Node
@@ -21,20 +22,29 @@ router = APIRouter(prefix="/api/network", tags=["network"])
 
 
 @router.get("/nodes")
-def list_network_nodes(db: Session = Depends(get_db)):
+def list_network_nodes(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     """Node monitoring telemetry from the existing Node rows."""
     nodes = db.query(Node).order_by(Node.node_id).all()
     return [serialize_node(node) for node in nodes]
 
 
 @router.get("/topology")
-def get_network_topology(db: Session = Depends(get_db)):
+def get_network_topology(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     """Live topology built from node rows and their reported neighbours."""
     return build_topology(db)
 
 
 @router.get("/stats")
-def get_network_stats(db: Session = Depends(get_db)):
+def get_network_stats(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     nodes = db.query(Node).order_by(Node.node_id).all()
     topology = build_topology(db)
     total = len(nodes)
@@ -62,6 +72,7 @@ def list_network_events(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     event_type: str | None = Query(None),
+    _principal: Principal = Depends(require_operator),
     db: Session = Depends(get_db),
 ):
     """Persistent network event history, newest first."""

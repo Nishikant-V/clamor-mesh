@@ -9,6 +9,61 @@
 
 const DEFAULT_PORT = (import.meta.env.VITE_API_PORT as string | undefined)?.trim() || '8000'
 
+const TOKEN_STORAGE_KEY = 'clamor.mesh.auth.token'
+
+export const AUTH_UNAUTHORIZED_EVENT = 'clamor:auth-unauthorized'
+
+let authToken: string | null = null
+let authTokenLoaded = false
+let unauthorizedDispatched = false
+
+function readStoredToken(): string {
+  if (!authTokenLoaded) {
+    authTokenLoaded = true
+    try {
+      authToken = window.sessionStorage.getItem(TOKEN_STORAGE_KEY)
+    } catch {
+      authToken = null
+    }
+  }
+  return authToken ?? ''
+}
+
+export function getAuthToken(): string {
+  return readStoredToken().trim()
+}
+
+export function setAuthToken(token: string): void {
+  authToken = token.trim()
+  authTokenLoaded = true
+  unauthorizedDispatched = false
+  try {
+    if (authToken) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, authToken)
+    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // Storage can be unavailable in hardened/private browser contexts; the
+    // in-memory token still works for the current page session.
+  }
+}
+
+export function clearAuthToken(): void {
+  setAuthToken('')
+}
+
+export function authHeaders(): Record<string, string> {
+  const token = getAuthToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export function notifyUnauthorized(): void {
+  const hadToken = authTokenLoaded ? Boolean(authToken) : Boolean(readStoredToken())
+  clearAuthToken()
+  if (hadToken && !unauthorizedDispatched) {
+    unauthorizedDispatched = true
+    window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT))
+  }
+}
+
 let basePromise: Promise<string> | null = null
 
 export function resetApiBase(): void {
@@ -92,16 +147,18 @@ function errorMessage(status: number, body: string): string {
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const base = await getApiBase()
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+  if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const token = getAuthToken()
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+
   let response: Response
   try {
     response = await fetch(`${base}${path}`, {
       ...init,
       cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...init?.headers,
-      },
+      headers,
     })
   } catch (error) {
     resetApiBase()
@@ -110,6 +167,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     if (response.status === 502 || response.status === 504) resetApiBase()
+    if (response.status === 401) notifyUnauthorized()
     const detail = await response.text().catch(() => '')
     throw new Error(errorMessage(response.status, detail))
   }

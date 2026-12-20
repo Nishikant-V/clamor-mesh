@@ -1,9 +1,9 @@
-import random
-import os
 import logging
+import os
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -11,6 +11,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from auth import (
+    Principal,
+    ROLE_CIVILIAN,
+    ensure_user_scope,
+    get_current_principal,
+    is_operator,
+    require_admin,
+    require_operator,
+)
 from database import get_db
 from models.message import Message, VoiceMessage
 from models.report import Report
@@ -43,28 +52,33 @@ _AUDIO_EXTENSIONS = {
     "audio/x-wav": ".wav",
 }
 
+MESSAGE_DIRECTIONS = ("uplink", "downlink")
+MESSAGE_STATUSES = ("pending", "sent", "received", "delivered", "failed", "error")
+MessageDirection = Literal["uplink", "downlink"]
+MessageStatus = Literal["pending", "sent", "received", "delivered", "failed", "error"]
+
 
 class MessageCreate(BaseModel):
-    msg_id: Optional[int] = None
-    direction: str = "downlink"
-    user_id: Optional[int] = None
-    reply_to: int = 0
-    target_node: Optional[int] = None
+    msg_id: Optional[int] = Field(default=None, ge=0, le=4294967295)
+    direction: MessageDirection = "downlink"
+    user_id: Optional[int] = Field(default=None, ge=1, le=65535)
+    reply_to: int = Field(default=0, ge=0, le=4294967295)
+    target_node: Optional[int] = Field(default=None, ge=0, le=255)
     path: Optional[list[int]] = None
-    sender: str = ""
-    text: str
-    status: str = "pending"
+    sender: str = Field(default="", max_length=SENDER_MAX)
+    text: str = Field(min_length=1, max_length=REPLY_MSG_MAX)
+    status: MessageStatus = "pending"
 
 
 class MessageUpdate(BaseModel):
-    direction: Optional[str] = None
-    user_id: Optional[int] = None
-    reply_to: Optional[int] = None
-    target_node: Optional[int] = None
+    direction: Optional[MessageDirection] = None
+    user_id: Optional[int] = Field(default=None, ge=1, le=65535)
+    reply_to: Optional[int] = Field(default=None, ge=0, le=4294967295)
+    target_node: Optional[int] = Field(default=None, ge=0, le=255)
     path: Optional[list[int]] = None
-    sender: Optional[str] = None
-    text: Optional[str] = None
-    status: Optional[str] = None
+    sender: Optional[str] = Field(default=None, max_length=SENDER_MAX)
+    text: Optional[str] = Field(default=None, min_length=1, max_length=REPLY_MSG_MAX)
+    status: Optional[MessageStatus] = None
 
 
 class MessageSend(BaseModel):
@@ -72,6 +86,20 @@ class MessageSend(BaseModel):
     text: str = Field(min_length=1, max_length=REPLY_MSG_MAX)
     sender: str = Field(default="Portal", max_length=SENDER_MAX)
     reply_to: Optional[int] = Field(default=None, ge=0, le=4294967295)
+
+
+def _new_unique_msg_id(db: Session) -> int:
+    """Generate a non-colliding over-the-air message ID."""
+    for _ in range(64):
+        candidate = secrets.randbelow(0x7FFFFFFF) + 1
+        exists = (
+            db.query(Message.id)
+            .filter(Message.msg_id == candidate)
+            .first()
+        )
+        if exists is None:
+            return candidate
+    raise HTTPException(status_code=503, detail="Could not allocate a unique message ID")
 
 
 def _audio_content_type(value: str | None) -> str:
@@ -102,7 +130,7 @@ def _voice_storage_path(storage_name: str) -> Path:
 
 
 def _validate_voice_report_target(db: Session, user_id: int, reply_to: int) -> None:
-    """Reject attaching a recording to another user's SOS report.
+    """Reject attaching a recording/message to another user's SOS report.
 
     A not-yet-synced report is allowed because over-the-air SOS and direct
     HTTP audio can arrive in either order. If the report is already stored,
@@ -118,14 +146,26 @@ def _validate_voice_report_target(db: Session, user_id: int, reply_to: int) -> N
         )
 
 
+def _find_message(db: Session, message_id: int) -> Message | None:
+    msg = db.get(Message, message_id)
+    if msg is None:
+        msg = db.query(Message).filter(Message.msg_id == message_id).first()
+    return msg
+
+
 @router.get("", response_model=list[MessageOut])
 def list_messages(
-    user_id: Optional[int] = Query(None),
-    direction: Optional[str] = Query(None),
-    reply_to: Optional[int] = Query(None),
+    user_id: Optional[int] = Query(None, ge=1, le=65535),
+    direction: Optional[MessageDirection] = Query(None),
+    reply_to: Optional[int] = Query(None, ge=0),
     limit: int = Query(100, ge=1, le=500),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
+    if not is_operator(principal):
+        if user_id is not None and user_id != principal.user_id:
+            raise HTTPException(status_code=403, detail="You can only view your own messages")
+        user_id = principal.user_id
     q = db.query(Message).order_by(Message.created_at.desc())
     if user_id is not None:
         q = q.filter(Message.user_id == user_id)
@@ -137,8 +177,13 @@ def list_messages(
 
 
 @router.post("/send", response_model=MessageOut, status_code=201)
-def send_message(payload: MessageSend, db: Session = Depends(get_db)):
+def send_message(
+    payload: MessageSend,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
     """Create a downlink message for a user and queue it to the gateway over BLE."""
+    ensure_user_scope(principal, payload.user_id)
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -157,8 +202,9 @@ def send_message(payload: MessageSend, db: Session = Depends(get_db)):
             .first()
         )
         reply_to = latest.msg_id if latest is not None else 0
+    _validate_voice_report_target(db, payload.user_id, reply_to)
 
-    msg_id = random.randint(1, 0x7FFFFFFF)
+    msg_id = _new_unique_msg_id(db)
     downlink = DownlinkMessage(
         target_node=user.origin,
         user_id=payload.user_id,
@@ -199,11 +245,12 @@ def send_message(payload: MessageSend, db: Session = Depends(get_db)):
 async def upload_voice_message(
     request: Request,
     user_id: int = Query(..., ge=1, le=65535),
-    direction: str = Query("downlink", pattern="^(uplink|downlink)$"),
+    direction: Literal["uplink", "downlink"] = Query("downlink"),
     sender: str = Query("Portal", max_length=SENDER_MAX),
     reply_to: int = Query(0, ge=0, le=4294967295),
     duration_ms: int | None = Query(None, ge=0, le=60 * 60 * 1000),
     transport: str = Query("http", pattern="^(http|mesh)$"),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
     """Save a MediaRecorder blob and make it part of a user's conversation.
@@ -216,6 +263,7 @@ async def upload_voice_message(
     (``transport=http``, the default). The older chunked mesh transfer remains
     available as an explicit offline fallback via ``transport=mesh``.
     """
+    ensure_user_scope(principal, user_id)
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -245,6 +293,7 @@ async def upload_voice_message(
         sender_name = sender_name or (user.name or "").strip() or "Civilian"
     sender_name = sender_name[:SENDER_MAX]
 
+    voice_id = _new_unique_msg_id(db)
     AUDIO_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     storage_name = f"{uuid4().hex}{_AUDIO_EXTENSIONS[content_type]}"
     path = AUDIO_STORAGE_DIR / storage_name
@@ -267,9 +316,6 @@ async def upload_voice_message(
                     detail="Voice recording exceeds the offline mesh fallback limit",
                 )
 
-        # The mesh metadata packet ID doubles as the conversation message ID
-        # so over-the-air notifications and backend rows stay associated.
-        voice_id = random.randint(1, 0x7FFFFFFF)
         if direction == "downlink":
             if transport == "mesh":
                 # Offline fallback: full compressed audio as bounded chunks.
@@ -353,17 +399,16 @@ async def upload_voice_message(
 def get_voice_message(
     message_id: int,
     user_id: Optional[int] = Query(None, ge=1, le=65535),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
-    message = db.get(Message, message_id)
-    if message is None:
-        # The mesh notification carries the over-the-air msg_id, which the
-        # civilian portal uses to fetch the recording stored on the laptop.
-        message = db.query(Message).filter(Message.msg_id == message_id).first()
+    message = _find_message(db, message_id)
     if not message or not message.audio:
         raise HTTPException(status_code=404, detail="Voice message not found")
     if user_id is not None and message.user_id != user_id:
         # Do not reveal whether another conversation's recording exists.
+        raise HTTPException(status_code=404, detail="Voice message not found")
+    if not is_operator(principal) and message.user_id != principal.user_id:
         raise HTTPException(status_code=404, detail="Voice message not found")
     path = _voice_storage_path(message.audio.storage_name)
     if not path.is_file():
@@ -400,8 +445,10 @@ def _messages_for_user(
 def list_upstream_messages(
     user_id: int,
     limit: int = Query(100, ge=1, le=500),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
+    ensure_user_scope(principal, user_id)
     return _messages_for_user(db, user_id, "uplink", limit)
 
 
@@ -409,36 +456,42 @@ def list_upstream_messages(
 def list_downstream_messages(
     user_id: int,
     limit: int = Query(100, ge=1, le=500),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
+    ensure_user_scope(principal, user_id)
     return _messages_for_user(db, user_id, "downlink", limit)
 
 
 @router.get("/{message_id}", response_model=MessageOut)
-def get_message(message_id: int, db: Session = Depends(get_db)):
-    msg = db.get(Message, message_id)
-    if not msg:
-        # try msg_id lookup
-        msg = db.query(Message).filter(Message.msg_id == message_id).first()
-    if not msg:
+def get_message(
+    message_id: int,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
+    msg = _find_message(db, message_id)
+    if not msg or (not is_operator(principal) and msg.user_id != principal.user_id):
         raise HTTPException(status_code=404, detail="Message not found")
     return msg
 
 
 @router.post("", response_model=MessageOut, status_code=201)
-def create_message(payload: MessageCreate, db: Session = Depends(get_db)):
+def create_message(
+    payload: MessageCreate,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     if payload.msg_id is not None:
         existing = db.query(Message).filter(Message.msg_id == payload.msg_id).first()
         if existing:
             raise HTTPException(status_code=409, detail=f"msg_id {payload.msg_id} already exists")
-    # ensure user if provided
+    else:
+        payload = payload.model_copy(update={"msg_id": _new_unique_msg_id(db)})
     if payload.user_id is not None:
         user = db.get(User, payload.user_id)
         if not user:
-            now = datetime.now(timezone.utc)
-            user = User(user_id=payload.user_id, name="", phone="", first_seen=now, last_seen=now)
-            db.add(user)
-            db.flush()
+            raise HTTPException(status_code=404, detail="User not found")
+        _validate_voice_report_target(db, payload.user_id, payload.reply_to)
     now = datetime.now(timezone.utc)
     msg = Message(
         msg_id=payload.msg_id,
@@ -459,13 +512,25 @@ def create_message(payload: MessageCreate, db: Session = Depends(get_db)):
 
 
 @router.patch("/{message_id}", response_model=MessageOut)
-def update_message(message_id: int, payload: MessageUpdate, db: Session = Depends(get_db)):
-    msg = db.get(Message, message_id)
-    if not msg:
-        msg = db.query(Message).filter(Message.msg_id == message_id).first()
+def update_message(
+    message_id: int,
+    payload: MessageUpdate,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
+    msg = _find_message(db, message_id)
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
     data = payload.model_dump(exclude_unset=True)
+    if "user_id" in data and data["user_id"] is not None:
+        user = db.get(User, data["user_id"])
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+    if "user_id" in data or "reply_to" in data:
+        effective_user_id = data["user_id"] if "user_id" in data else msg.user_id
+        effective_reply_to = data["reply_to"] if "reply_to" in data else msg.reply_to
+        if effective_user_id is not None:
+            _validate_voice_report_target(db, effective_user_id, effective_reply_to or 0)
     for k, v in data.items():
         setattr(msg, k, v)
     db.commit()
@@ -474,12 +539,21 @@ def update_message(message_id: int, payload: MessageUpdate, db: Session = Depend
 
 
 @router.delete("/{message_id}", status_code=204)
-def delete_message(message_id: int, db: Session = Depends(get_db)):
-    msg = db.get(Message, message_id)
-    if not msg:
-        msg = db.query(Message).filter(Message.msg_id == message_id).first()
+def delete_message(
+    message_id: int,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    msg = _find_message(db, message_id)
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
+    audio = msg.audio
+    storage_name = audio.storage_name if audio is not None else None
     db.delete(msg)
     db.commit()
+    if storage_name:
+        try:
+            _voice_storage_path(storage_name).unlink(missing_ok=True)
+        except Exception:
+            logger.warning("Could not remove voice file for deleted message %s", message_id)
     return None

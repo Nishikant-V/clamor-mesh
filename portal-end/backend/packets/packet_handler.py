@@ -270,7 +270,13 @@ def _handle_report(
     )
 
     if existing is not None:
-
+        if existing.user_id != pkt.user_id or existing.origin != pkt.origin:
+            logger.warning(
+                "Duplicate report msg_id=%s from different origin/user; ignoring",
+                pkt.msg_id,
+            )
+            _record_packet("uplink", "report", pkt.msg_id, pkt.origin, "unmatched")
+            return False
         logger.info(
             f"Duplicate report msg_id={pkt.msg_id} (attempt={pkt.attempt})"
         )
@@ -350,7 +356,13 @@ def _handle_user_reply(
     )
 
     if existing is not None:
-
+        if existing.user_id != pkt.user_id or existing.target_node != pkt.origin:
+            logger.warning(
+                "Duplicate user_reply msg_id=%s from different origin/user; ignoring",
+                pkt.msg_id,
+            )
+            _record_packet("uplink", "user_reply", pkt.msg_id, pkt.origin, "unmatched")
+            return
         logger.info(
             f"Duplicate user_reply msg_id={pkt.msg_id} (attempt={pkt.attempt})"
         )
@@ -392,11 +404,36 @@ def _handle_user_reply(
     )
 
 
+def _mesh_audio_path(storage_name: str | None) -> Path | None:
+    if (
+        not storage_name
+        or Path(storage_name).name != storage_name
+        or "/" in storage_name
+        or "\\" in storage_name
+        or storage_name in {".", ".."}
+    ):
+        return None
+    root = MESH_AUDIO_DIR.resolve()
+    path = (root / storage_name).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return None
+    return path
+
+
 def _handle_audio_meta(db: Session, pkt: AudioMeta, send_downlink) -> None:
     """Start a durable streamed voice file; chunks are written directly to it."""
     upsert_user(db, user_id=pkt.user_id, origin=pkt.origin)
     existing = db.query(MessageRow).filter(MessageRow.msg_id == pkt.msg_id).first()
     if existing is not None:
+        if existing.user_id != pkt.user_id or existing.target_node != pkt.origin:
+            logger.warning(
+                "Duplicate audio_meta msg_id=%s from different origin/user; ignoring",
+                pkt.msg_id,
+            )
+            _record_packet("uplink", "audio_meta", pkt.msg_id, pkt.origin, "unmatched")
+            return
         _send_ack(db, send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
         return
 
@@ -431,16 +468,36 @@ def _handle_audio_meta(db: Session, pkt: AudioMeta, send_downlink) -> None:
 
 def _handle_audio_chunk(db: Session, pkt: AudioChunk, send_downlink) -> None:
     voice = db.query(VoiceMessage).filter(VoiceMessage.mesh_voice_id == pkt.voice_id).first()
-    if voice is None or voice.message is None:
+    message = voice.message if voice is not None else None
+    if voice is None or message is None:
         logger.warning("Audio chunk %s arrived before metadata for voice %s", pkt.msg_id, pkt.voice_id)
         return
+    # Chunks must belong to the same user/origin conversation as the metadata.
+    if (
+        message.direction != "uplink"
+        or message.user_id != pkt.user_id
+        or message.target_node != pkt.origin
+    ):
+        logger.warning(
+            "Rejected audio chunk %s for voice %s: origin/user does not match metadata",
+            pkt.msg_id,
+            pkt.voice_id,
+        )
+        _record_packet("uplink", "audio_chunk", pkt.msg_id, pkt.origin, "unmatched")
+        return
     expected = voice.expected_chunks or 0
-    if pkt.chunk_index >= expected:
+    if expected <= 0 or pkt.chunk_index >= expected:
         logger.warning("Invalid audio chunk index %s for voice %s", pkt.chunk_index, pkt.voice_id)
         return
-    received = {int(index) for index in (voice.received_chunks or [])}
+    path = _mesh_audio_path(voice.storage_name)
+    if path is None or not path.is_file():
+        logger.warning("Audio storage missing for voice %s", pkt.voice_id)
+        return
+    try:
+        received = {int(index) for index in (voice.received_chunks or [])}
+    except (TypeError, ValueError):
+        received = set()
     if pkt.chunk_index not in received:
-        path = MESH_AUDIO_DIR / voice.storage_name
         with path.open("r+b") as output:
             output.seek(pkt.chunk_index * 240)
             output.write(pkt.data)
@@ -448,7 +505,7 @@ def _handle_audio_chunk(db: Session, pkt: AudioChunk, send_downlink) -> None:
         voice.received_chunks = sorted(received)
         voice.size_bytes = max(voice.size_bytes, pkt.chunk_index * 240 + len(pkt.data))
         if len(received) == expected:
-            voice.message.status = "received"
+            message.status = "received"
             _record_packet("uplink", "audio_chunk", pkt.msg_id, pkt.origin, "received")
     _send_ack(db, send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
 
@@ -461,6 +518,17 @@ def _handle_msg_ack(db: Session, pkt: MsgAck) -> None:
     )
     if msg is None:
         logger.info(f"msg_ack for unknown msg_id={pkt.acked_msg_id} from node {pkt.origin}")
+        _record_packet("uplink", "msg_ack", pkt.acked_msg_id, pkt.origin, "unmatched")
+        return
+    if msg.target_node != pkt.origin or msg.user_id != pkt.user_id:
+        logger.warning(
+            "Rejected msg_ack for msg_id=%s: origin/user (%s/%s) does not match downlink (%s/%s)",
+            pkt.acked_msg_id,
+            pkt.origin,
+            pkt.user_id,
+            msg.target_node,
+            msg.user_id,
+        )
         _record_packet("uplink", "msg_ack", pkt.acked_msg_id, pkt.origin, "unmatched")
         return
 

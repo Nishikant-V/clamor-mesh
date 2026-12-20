@@ -6,7 +6,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND="$(dirname "$DIR")"
 cd "$BACKEND"
 echo "== alembic upgrade head =="
-alembic upgrade head || echo "alembic failed — falling back to create_all (ok for fresh clone without alembic history)"
+alembic upgrade head
 echo "== seed_db.py (merge) =="
 python3 scripts/seed_db.py
-echo "== done — run: fastapi dev =="
+echo "== done — configure CLAMOR_ADMIN_TOKEN and run: fastapi dev main.py --port 8000 =="

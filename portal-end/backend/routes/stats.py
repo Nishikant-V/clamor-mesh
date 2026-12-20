@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from auth import Principal, require_operator
 from database import get_db
 from models.user import User
 from models.report import Report
@@ -12,7 +13,10 @@ router = APIRouter(prefix="/api", tags=["stats"])
 
 
 @router.get("/stats")
-def get_stats(db: Session = Depends(get_db)):
+def get_stats(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     users = db.query(func.count(User.user_id)).scalar()
     reports = db.query(func.count(Report.id)).filter(Report.resolved.is_(False)).scalar()
     nodes_total = db.query(func.count(Node.node_id)).scalar()

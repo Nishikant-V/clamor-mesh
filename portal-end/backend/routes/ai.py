@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from auth import Principal, require_admin, require_operator
 from ai import prompts as prompt_store
 from ai.process import (
     ProcessResult,
@@ -41,7 +42,11 @@ def _plan_status(plan) -> str:
 
 
 @router.post("/process", response_model=ProcessResultOut)
-def process(payload: ProcessPacketIn, db: Session = Depends(get_db)):
+def process(
+    payload: ProcessPacketIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     """
     Run AI process on packet/report JSON.
 
@@ -86,32 +91,49 @@ def process(payload: ProcessPacketIn, db: Session = Depends(get_db)):
 
 
 @router.get("/prompts", response_model=list[str])
-def list_prompts():
+def list_prompts(_principal: Principal = Depends(require_admin)):
     return prompt_store.list_prompts()
 
 
 @router.get("/prompts/{name}", response_model=PromptOut)
-def get_prompt(name: str):
+def get_prompt(
+    name: str,
+    _principal: Principal = Depends(require_admin),
+):
     try:
         content = prompt_store.load(name)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     return PromptOut(name=name, content=content)
 
 
 @router.put("/prompts/{name}", response_model=PromptOut)
-def update_prompt(name: str, payload: PromptUpdate):
-    prompt_store.save(name, payload.content)
+def update_prompt(
+    name: str,
+    payload: PromptUpdate,
+    _principal: Principal = Depends(require_admin),
+):
+    try:
+        prompt_store.save(name, payload.content)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     return PromptOut(name=name, content=payload.content)
 
 
 @router.get("/dispatcher/board", response_model=DispatcherBoardOut)
-def get_dispatcher_board(db: Session = Depends(get_db)):
+def get_dispatcher_board(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     return board_status(db)
 
 
 @router.post("/dispatcher/next", response_model=DispatcherActionOut)
-def post_dispatcher_next(payload: DispatcherNextIn, db: Session = Depends(get_db)):
+def post_dispatcher_next(
+    payload: DispatcherNextIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     return next_action(
         db,
         queued_report_ids=payload.queued_report_ids,
@@ -121,7 +143,11 @@ def post_dispatcher_next(payload: DispatcherNextIn, db: Session = Depends(get_db
 
 
 @router.post("/agent/run", response_model=AgentRunOut)
-def run_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
+def run_agent(
+    payload: AgentRunIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     responder_position = (
         (payload.responder_lat, payload.responder_lon)
         if payload.responder_lat is not None and payload.responder_lon is not None
@@ -147,12 +173,19 @@ def run_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
 
 
 @router.get("/brief", response_model=AgentBriefOut)
-def get_agent_brief(db: Session = Depends(get_db)):
+def get_agent_brief(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     return build_brief(db)
 
 
 @router.get("/rescue-plan/{report_id}", response_model=AgentRunOut)
-def get_rescue_plan(report_id: int, db: Session = Depends(get_db)):
+def get_rescue_plan(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     plan = build_plan(db, report_id)
     return AgentRunOut(
         plan=plan,
@@ -163,7 +196,10 @@ def get_rescue_plan(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/local/triage", response_model=ProcessResultOut)
-def local_triage(payload: ProcessPacketIn):
+def local_triage(
+    payload: ProcessPacketIn,
+    _principal: Principal = Depends(require_operator),
+):
     """Deterministic rule triage for offline/no-Gemini use. Never persists."""
     triage = triage_packet(
         payload.model_dump(exclude={"prompt_name", "include_prompt", "persist"})
@@ -179,7 +215,10 @@ def local_triage(payload: ProcessPacketIn):
 
 
 @router.get("/local/brief", response_model=AgentBriefOut)
-def get_local_brief(db: Session = Depends(get_db)):
+def get_local_brief(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     groups = load_clusters(db)
     reports = (
         db.query(Report)
@@ -191,7 +230,11 @@ def get_local_brief(db: Session = Depends(get_db)):
 
 
 @router.get("/local/rescue-plan/{report_id}", response_model=AgentRunOut)
-def get_local_rescue_plan(report_id: int, db: Session = Depends(get_db)):
+def get_local_rescue_plan(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     plan = build_plan(db, report_id, ensure_ai=False, force_local=True)
     brief = build_brief(db, ensure_ai=False, force_local=True)
     return AgentRunOut(
@@ -203,7 +246,11 @@ def get_local_rescue_plan(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/local/agent/run", response_model=AgentRunOut)
-def run_local_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
+def run_local_agent(
+    payload: AgentRunIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     plan = build_plan(
         db,
         payload.report_id,
@@ -220,7 +267,11 @@ def run_local_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
 
 
 @router.post("/check-in/preview")
-def preview_check_in(payload: CheckInPreviewIn, db: Session = Depends(get_db)):
+def preview_check_in(
+    payload: CheckInPreviewIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     plan = build_plan(db, payload.report_id)
     if plan is None:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -228,7 +279,11 @@ def preview_check_in(payload: CheckInPreviewIn, db: Session = Depends(get_db)):
 
 
 @router.post("/check-in/send")
-def send_agent_check_in(payload: CheckInSendIn, db: Session = Depends(get_db)):
+def send_agent_check_in(
+    payload: CheckInSendIn,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     try:
         message = send_check_in(db, payload.report_id, payload.text, payload.approved)
     except ValueError as exc:

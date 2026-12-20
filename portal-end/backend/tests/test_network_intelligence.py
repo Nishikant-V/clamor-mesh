@@ -46,7 +46,7 @@ def isolated_network_env():
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"})
 
 
 def _heartbeat(

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { getApiBase } from '../api/client'
+import { authHeaders, getApiBase, notifyUnauthorized } from '../api/client'
 import { useConversation } from '../hooks/useConversation'
 import { MESSAGE_MAX } from '../types/message'
 import type { PortalMessage } from '../types/message'
@@ -598,22 +598,55 @@ export function VoicePlayer({
   userId?: number | null
   durationMs: number | null
 }) {
-  const [src, setSrc] = useState<string | null>(null)
+  const requestKey = `${messageId}:${userId ?? ''}`
+  const [result, setResult] = useState<{ key: string; src: string | null; failed: boolean } | null>(null)
   useEffect(() => {
     let active = true
+    let objectUrl: string | null = null
+    const controller = new AbortController()
+    const key = `${messageId}:${userId ?? ''}`
     const query = userId != null ? `?user_id=${encodeURIComponent(String(userId))}` : ''
     const path = `/api/messages/${messageId}/audio${query}`
-    getApiBase()
-      .then(base => {
-        if (active) setSrc(`${base}${path}`)
-      })
-      .catch(() => {
-        if (active) setSrc(path)
-      })
+    async function loadAudio() {
+      let base = ''
+      try {
+        base = await getApiBase()
+      } catch {
+        base = ''
+      }
+      if (!active) return
+      try {
+        const response = await fetch(`${base}${path}`, {
+          headers: { ...authHeaders(), Accept: 'audio/*' },
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (response.status === 401) notifyUnauthorized()
+        if (!response.ok) throw new Error(`Audio request failed (${response.status})`)
+        const blob = await response.blob()
+        if (!active) return
+        objectUrl = URL.createObjectURL(blob)
+        setResult({ key, src: objectUrl, failed: false })
+      } catch {
+        if (active && !controller.signal.aborted) setResult({ key, src: null, failed: true })
+      }
+    }
+    void loadAudio()
     return () => {
       active = false
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [messageId, userId])
+  const failed = result?.key === requestKey && result.failed
+  const src = result?.key === requestKey ? result.src : null
+  if (failed) {
+    return (
+      <div className="voice-player unavailable" role="status">
+        Audio unavailable
+      </div>
+    )
+  }
   if (!src) {
     return (
       <div className="voice-player loading" role="status">

@@ -5,6 +5,7 @@ import math
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from auth import Principal, require_admin, require_operator
 from database import get_db
 from models.report import Report
 from models.responder import Assignment, Responder
@@ -96,14 +97,21 @@ def _validate_specialisation(value: str) -> None:
 
 
 @router.get("/responders", response_model=list[ResponderOut])
-def list_responders(db: Session = Depends(get_db)):
+def list_responders(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     now = service.utcnow()
     rows = db.query(Responder).order_by(Responder.id.asc()).all()
     return [_responder_out(row, now=now) for row in rows]
 
 
 @router.post("/responders", response_model=ResponderOut, status_code=201)
-def create_responder(payload: ResponderCreate, db: Session = Depends(get_db)):
+def create_responder(
+    payload: ResponderCreate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     _validate_specialisation(payload.specialisation)
     has_lat = payload.lat is not None
     has_lon = payload.lon is not None
@@ -129,7 +137,10 @@ def create_responder(payload: ResponderCreate, db: Session = Depends(get_db)):
 
 @router.patch("/responders/{responder_id}", response_model=ResponderOut)
 def update_responder(
-    responder_id: int, payload: ResponderUpdate, db: Session = Depends(get_db)
+    responder_id: int,
+    payload: ResponderUpdate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     responder = db.get(Responder, responder_id)
     if responder is None:
@@ -166,7 +177,10 @@ def update_responder(
 
 @router.post("/responders/{responder_id}/location", response_model=ResponderOut)
 def update_responder_location(
-    responder_id: int, payload: ResponderLocationUpdate, db: Session = Depends(get_db)
+    responder_id: int,
+    payload: ResponderLocationUpdate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     responder = db.get(Responder, responder_id)
     if responder is None:
@@ -181,7 +195,11 @@ def update_responder_location(
 
 
 @router.post("/reports/{report_id}/responders/recommend", response_model=RecommendationOut)
-def recommend_responders(report_id: int, db: Session = Depends(get_db)):
+def recommend_responders(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     report = _get_report(db, report_id)
     if service.report_coordinates(report) is None:
         raise HTTPException(
@@ -205,7 +223,11 @@ def recommend_responders(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/reports/{report_id}/assignment", response_model=AssignmentOut | None)
-def get_report_assignment(report_id: int, db: Session = Depends(get_db)):
+def get_report_assignment(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     report = _get_report(db, report_id)
     assignment = service.active_assignment_for_report(db, report.id)
     if assignment is None:
@@ -218,7 +240,10 @@ def get_report_assignment(report_id: int, db: Session = Depends(get_db)):
 
 @router.post("/reports/{report_id}/assignments", response_model=AssignmentOut, status_code=201)
 def assign_responder(
-    report_id: int, payload: AssignmentCreate, db: Session = Depends(get_db)
+    report_id: int,
+    payload: AssignmentCreate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id)
     if service.report_coordinates(report) is None:
@@ -291,3 +316,18 @@ def assign_responder(
     db.refresh(assignment)
     db.refresh(responder)
     return _assignment_out(assignment, responder)
+
+
+@router.delete("/reports/{report_id}/assignment", status_code=204)
+def release_report_assignment(
+    report_id: int,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Release the active responder assignment and make the responder available."""
+    report = _get_report(db, report_id)
+    released = service.release_active_assignment(db, report.id)
+    if released is None:
+        raise HTTPException(status_code=404, detail="Report has no active responder assignment.")
+    db.commit()
+    return None

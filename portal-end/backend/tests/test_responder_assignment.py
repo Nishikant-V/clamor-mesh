@@ -47,7 +47,7 @@ def isolated_db():
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"})
 
 
 _msg_counter = 1000

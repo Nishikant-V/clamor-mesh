@@ -16,14 +16,20 @@ from pathlib import Path
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
+_PROMPT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
 
 
 def _path(name: str) -> Path:
-    safe = name.strip().replace("..", "").replace("/", "").replace("\\", "")
-    if not safe:
-        raise ValueError("prompt name is empty")
-    return PROMPTS_DIR / f"{safe}.md"
+    safe = name.strip() if isinstance(name, str) else ""
+    if not _PROMPT_NAME.fullmatch(safe):
+        raise ValueError("prompt name must contain only letters, digits, '_' or '-'")
+    path = (PROMPTS_DIR / f"{safe}.md").resolve()
+    try:
+        path.relative_to(PROMPTS_DIR.resolve())
+    except ValueError as exc:
+        raise ValueError("invalid prompt name") from exc
+    return path
 
 
 def list_prompts() -> list[str]:
@@ -43,7 +49,7 @@ def save(name: str, content: str) -> None:
     _path(name).write_text(content, encoding="utf-8")
 
 
-def render(name: str, **variables: object) -> str:
+def render(name: str, /, **variables: object) -> str:
     """Load a prompt and replace {{var}} with stringified values."""
     template = load(name)
 
@@ -57,7 +63,7 @@ def render(name: str, **variables: object) -> str:
     return _PLACEHOLDER.sub(_replace, template)
 
 
-def missing_placeholders(name: str, **variables: object) -> list[str]:
+def missing_placeholders(name: str, /, **variables: object) -> list[str]:
     template = load(name)
     keys = set(_PLACEHOLDER.findall(template))
     return sorted(keys - set(variables.keys()))

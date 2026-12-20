@@ -1,6 +1,6 @@
 import type { PortalMessage } from '../types/message'
 import { ensureUtcIso } from '../utils/serverTime'
-import { getApiBase, request } from './client'
+import { authHeaders, getApiBase, notifyUnauthorized, request } from './client'
 
 function normalizeMessage(message: PortalMessage): PortalMessage {
   return {
@@ -64,12 +64,17 @@ export async function sendVoiceMessage(payload: {
   try {
     response = await fetch(`${base}/api/messages/voice?${params}`, {
       method: 'POST',
-      headers: { 'Content-Type': payload.audio.type || 'audio/webm', Accept: 'application/json' },
+      headers: {
+        'Content-Type': payload.audio.type || 'audio/webm',
+        Accept: 'application/json',
+        ...authHeaders(),
+      },
       body: payload.audio,
     })
   } catch {
     throw new Error('Cannot reach the portal server while uploading audio')
   }
+  if (response.status === 401) notifyUnauthorized()
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: string } | null
     throw new Error(body?.detail || `Audio upload failed (${response.status})`)
