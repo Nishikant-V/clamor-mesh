@@ -15,6 +15,22 @@
 <p class="tag">Emergency help when networks are down.</p>
 </header>
 
+<a id="lantern-link" class="lantern-card" aria-label="Open Lantern in a new tab">
+<span class="lantern-art" aria-hidden="true">
+<svg viewBox="0 0 40 40" width="34" height="34" fill="none">
+<path d="M16 6.5h8M17 6.5V10m6-3.5V10M12.5 10h15l2 5h-19l2-5Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12.5" y="15" width="15" height="17" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+<path d="M20 18.2c2.1 2.5 3.3 4.2 3.3 5.9a3.3 3.3 0 0 1-6.6 0c0-1.7 1.2-3.4 3.3-5.9Z" fill="currentColor"/>
+<path d="M15.5 32h9M20 32v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+</svg>
+</span>
+<span class="lantern-copy">
+<strong data-lantern-name>Lantern</strong>
+<span data-lantern-description>Offline voice calls, video calls and chat.</span>
+</span>
+<span class="lantern-arrow" aria-hidden="true">↗</span>
+</a>
+
 <section id="request-screen" class="screen active panel" aria-label="Emergency request form">
 <label for="civilian-name">Your name</label>
 <input id="civilian-name" type="text" maxlength="31" placeholder="Enter your name" autocomplete="name" required>
@@ -66,14 +82,25 @@
 <textarea id="chat-text" rows="2" maxlength="399" placeholder="Send an update: injuries, water level, where you moved..." aria-label="Message to responders"></textarea>
 <div class="cnt"><span id="chat-count">0</span>/399</div>
 <p id="chat-error" class="err" aria-live="assertive"></p>
+<div class="chat-actions">
 <button id="chat-send" class="btn alt" type="button">SEND MESSAGE</button>
-<div class="voice-box" aria-label="Voice message">
-<button id="voice-record" class="btn sec" type="button">RECORD VOICE</button>
+<button id="voice-record" class="btn voice-mic-btn" type="button" aria-label="Record voice message" title="Record voice message">
+<svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="6" y="2.2" width="6" height="8.6" rx="3" stroke="currentColor" stroke-width="1.6"/><path d="M3.8 8.6a5.2 5.2 0 0 0 10.4 0M9 13.8v2M6.4 15.8h5.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+<span>VOICE</span>
+</button>
+</div>
+<div id="voice-box" class="voice-box" aria-label="Voice message" hidden>
+<div class="voice-head">
+<span id="voice-dot" class="voice-dot" hidden aria-hidden="true"></span>
+<p id="voice-status" class="note voice-status" aria-live="polite"></p>
+</div>
+<audio id="voice-preview" controls preload="metadata" hidden></audio>
+<progress id="voice-progress" max="100" value="0" hidden></progress>
+<div class="voice-actions">
 <button id="voice-stop" class="btn alt" type="button" hidden>STOP RECORDING</button>
 <button id="voice-cancel" class="btn sec" type="button" hidden>CANCEL</button>
-<audio id="voice-preview" controls hidden></audio>
 <button id="voice-send" class="btn alt" type="button" hidden>SEND VOICE</button>
-<p id="voice-status" class="note" aria-live="polite"></p>
+</div>
 </div>
 </section>
 

@@ -264,7 +264,7 @@ export function useDispatcherAgent(options: Options): {
           }
           if (cancelled) return
           seenFingerprints.add(action.fingerprint)
-          if (!action.gemini_ok) {
+          if (!action.gemini_ok && action.source !== 'local') {
             setThought(action.thought || 'Gemini did not respond. Agent paused.')
             pausedFingerprint.current = action.fingerprint
             return

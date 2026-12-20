@@ -1,7 +1,12 @@
-"""Small OSRM road-routing client.
+"""Road-routing adapter for responder assignment.
 
-Only real OSRM responses are accepted. There is deliberately no straight-line
-fallback: if routing is unreachable or returns an invalid payload the caller
+By default routing is fully local: it reads the bundled Bengaluru road graph
+derived from the offline PMTiles archive (see ``services.local_routing``) and
+never opens a network connection. Setting ``ROAD_ROUTING_BACKEND=osrm`` or an
+explicit ``OSRM_BASE_URL`` selects the optional external OSRM client instead.
+
+Only real routed responses are accepted. There is deliberately no straight-line
+fallback: if routing is unavailable or returns an invalid payload the caller
 gets :class:`OsrmError` and must surface a failure to the dispatcher.
 """
 from __future__ import annotations
@@ -28,6 +33,19 @@ class RoadRoute:
     duration_s: float
     # GeoJSON LineString order converted to [lat, lon] for Leaflet.
     geometry: list[list[float]]
+
+
+def road_routing_backend() -> str:
+    """Return ``local`` (default offline graph) or ``osrm`` (external server)."""
+    configured = (os.getenv("ROAD_ROUTING_BACKEND") or "").strip().lower()
+    if configured in {"local", "offline"}:
+        return "local"
+    if configured in {"osrm", "external"}:
+        return "osrm"
+    # Preserve explicit OSRM endpoint configuration as an opt-in override.
+    if (os.getenv("OSRM_BASE_URL") or "").strip():
+        return "osrm"
+    return "local"
 
 
 def osrm_base_url() -> str:
@@ -126,6 +144,26 @@ def get_road_route(
         raise OsrmError("Invalid coordinates for road routing.")
     if abs(float(origin_lon)) > 180 or abs(float(destination_lon)) > 180:
         raise OsrmError("Invalid coordinates for road routing.")
+
+    if road_routing_backend() == "local":
+        from services import local_routing
+
+        try:
+            local_route = local_routing.get_local_road_route(
+                float(origin_lat),
+                float(origin_lon),
+                float(destination_lat),
+                float(destination_lon),
+            )
+        except local_routing.LocalRoutingError as exc:
+            raise OsrmError(str(exc)) from exc
+        except Exception as exc:  # never crash assignment on a graph read problem
+            raise OsrmError("Local road routing is unavailable.") from exc
+        return RoadRoute(
+            distance_m=local_route.distance_m,
+            duration_s=local_route.duration_s,
+            geometry=local_route.geometry,
+        )
 
     # OSRM expects lon,lat;lon,lat in the path.
     coordinates = (

@@ -8,12 +8,21 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include "packet.h"
+#include "buzzer.h"
 
 #ifndef NODE_ID
 #error "NODE_ID must be set in platformio.ini build_flags"
 #endif
 #ifndef NEIGHBORS
 #define NEIGHBORS "*"
+#endif
+// Node AP password: unset/nullptr preserves the existing open network.
+#ifndef AP_PASSWORD
+#define AP_PASSWORD nullptr
+#endif
+// With no password, allow more than the default 4 clients (phones + laptop).
+#ifndef AP_MAX_CLIENTS
+#define AP_MAX_CLIENTS 8
 #endif
 
 static const uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -286,9 +295,10 @@ static void sendPacket(const Packet &p) {
 static void initRadio(const char *apName, bool modemSleep = false) {
   randomSeed(esp_random());  // avoid identical backoff/forward jitter across boards
   if (apName) {
-    // Node: Wi-Fi AP for phones + ESP-NOW on the same radio/channel.
+    // Node: Wi-Fi AP for phones/laptop + ESP-NOW on the same radio/channel.
+    // Default AP IP/DHCP server (192.168.4.1/24) and channel stay unchanged.
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(apName, nullptr, WIFI_CHANNEL);  // open network, no password
+    WiFi.softAP(apName, AP_PASSWORD, WIFI_CHANNEL, 0, AP_MAX_CLIENTS);
   } else {
     // Gateway: no AP, ESP-NOW only.
     WiFi.mode(WIFI_STA);
@@ -325,11 +335,9 @@ static void initRadio(const char *apName, bool modemSleep = false) {
 
 // ---------- hardware indicators (red LED, green LED, buzzer) ----------
 // Non-blocking state machine driven from loop() so mesh & web tasks never stall.
-static bool buzzerEnabled = false;
 static bool lastMeshConnected = false;
 static std::atomic<bool> ackBlinkPending{false};
 static std::atomic<bool> sosAlertPending{false};
-static std::atomic<bool> buzzerPending{false};
 
 static uint8_t ackBlinkSteps = 0;
 static uint32_t ackBlinkNextMs = 0;
@@ -339,20 +347,6 @@ static uint8_t sosBlinkSteps = 0;
 static uint32_t sosBlinkNextMs = 0;
 static bool sosBlinkPhaseOn = false;
 
-static uint8_t buzzerSteps = 0;
-static uint32_t buzzerNextMs = 0;
-static bool buzzerActive = false;
-
-static void setBuzzerOutput(bool on) {
-  if (!buzzerEnabled || PIN_BUZZER < 0) return;
-#ifdef BUZZER_PASSIVE
-  if (on) tone(PIN_BUZZER, BUZZER_FREQ_HZ);
-  else noTone(PIN_BUZZER);
-#else
-  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
-#endif
-}
-
 void ledRed(bool on) {
   if (PIN_LED_RED >= 0) digitalWrite(PIN_LED_RED, on ? HIGH : LOW);
 }
@@ -361,8 +355,9 @@ void ledGreen(bool on) {
   if (PIN_LED_GREEN >= 0) digitalWrite(PIN_LED_GREEN, on ? HIGH : LOW);
 }
 
+// Legacy helper: maps to the critical SOS reception pattern.
 void buzzerAlert() {
-  if (buzzerEnabled && PIN_BUZZER >= 0) buzzerPending.store(true);
+  buzzerTrigger(BUZZER_SOS_RECEIVED);
 }
 
 static void triggerAckBlink() {
@@ -375,7 +370,6 @@ static void triggerSosAlert(bool withBuzzer = true) {
 }
 
 static void initIndicators(bool enableBuzzer = true) {
-  buzzerEnabled = enableBuzzer;
   lastMeshConnected = false;
   if (PIN_LED_RED >= 0) {
     pinMode(PIN_LED_RED, OUTPUT);
@@ -385,14 +379,12 @@ static void initIndicators(bool enableBuzzer = true) {
     pinMode(PIN_LED_GREEN, OUTPUT);
     ledGreen(false);
   }
-  if (buzzerEnabled && PIN_BUZZER >= 0) {
-    pinMode(PIN_BUZZER, OUTPUT);
-    setBuzzerOutput(false);
-  }
+  buzzerInit(enableBuzzer);
 }
 
 static void updateIndicators() {
   uint32_t now = millis();
+  buzzerUpdate();
 
   if (ackBlinkPending.exchange(false)) {
     ackBlinkSteps = 5;  // OFF -> ON -> OFF -> ON (90 ms each) -> resume steady state
@@ -404,25 +396,6 @@ static void updateIndicators() {
     sosBlinkSteps = 7;  // 3 red SOS flashes (ON/OFF 100 ms each) -> resume steady state
     sosBlinkPhaseOn = true;
     sosBlinkNextMs = now;
-  }
-
-  if (buzzerPending.exchange(false)) {
-    buzzerSteps = 5;    // 3 beeps: 120 ms ON, 90 ms OFF
-    buzzerActive = true;
-    buzzerNextMs = now + 120;
-    setBuzzerOutput(true);
-  }
-
-  if (buzzerSteps > 0 && (int32_t)(now - buzzerNextMs) >= 0) {
-    buzzerSteps--;
-    if (buzzerSteps == 0) {
-      buzzerActive = false;
-      setBuzzerOutput(false);
-    } else {
-      buzzerActive = !buzzerActive;
-      setBuzzerOutput(buzzerActive);
-      buzzerNextMs = now + (buzzerActive ? 120 : 90);
-    }
   }
 
   bool connected = meshIsConnected();

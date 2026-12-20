@@ -26,13 +26,74 @@ ble_device = None
 # -- packet queues --
 _rx_buffer = bytearray()
 _uplink_queue: asyncio.Queue[bytes] | None = None
-_downlink_queue: asyncio.Queue[bytes] | None = None
+# Downlink items are (outbound_frames.id, framed bytes). Raw bytes are still
+# accepted by the flush loop for backwards compatibility with in-process tests.
+_downlink_queue: asyncio.Queue[tuple[int, bytes] | bytes] | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 
 
 def is_ble_connected() -> bool:
     """Return True when the BLE client is currently connected to the gateway."""
     return ble_client is not None and ble_client.is_connected
+
+
+# -- durable outbound frame store --
+def _persist_outbound_frame(framed: bytes) -> int | None:
+    """Store an accepted downlink frame before it is queued for BLE."""
+    from database import SessionLocal
+    from models.outbound_frame import OutboundFrame
+
+    db = SessionLocal()
+    try:
+        row = OutboundFrame(frame=framed)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row.id
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to persist outbound BLE frame")
+        return None
+    finally:
+        db.close()
+
+
+def _delete_outbound_frame(frame_id: int) -> None:
+    """Remove a frame row once its BLE write has completed."""
+    from database import SessionLocal
+    from models.outbound_frame import OutboundFrame
+
+    db = SessionLocal()
+    try:
+        row = db.get(OutboundFrame, frame_id)
+        if row is not None:
+            db.delete(row)
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to delete delivered outbound BLE frame id=%s", frame_id)
+    finally:
+        db.close()
+
+
+def _restore_outbound_frames() -> int:
+    """Re-queue persisted frames after a backend/process restart."""
+    if _downlink_queue is None:
+        return 0
+    from database import SessionLocal
+    from models.outbound_frame import OutboundFrame
+
+    db = SessionLocal()
+    try:
+        rows = db.query(OutboundFrame).order_by(OutboundFrame.id.asc()).all()
+        for row in rows:
+            _downlink_queue.put_nowait((row.id, bytes(row.frame)))
+        return len(rows)
+    except Exception:
+        logger.exception("Failed to restore persisted outbound BLE frames")
+        return 0
+    finally:
+        db.close()
 
 
 # -- bluetooth --
@@ -82,17 +143,26 @@ def _on_notify(sender, data: bytearray):
 
 
 def queue_downlink(framed: bytes) -> bool:
-    """Queue framed downlink bytes for BLE write. Returns False if gateway is not ready."""
+    """Persist and queue framed downlink bytes for BLE write.
+
+    Returns False if the gateway is not ready or the frame could not be
+    recorded durably. Accepted frames survive a backend restart until written.
+    """
 
     if _downlink_queue is None or _loop is None or not is_ble_connected():
+        return False
+
+    frame_id = _persist_outbound_frame(framed)
+    if frame_id is None:
         return False
 
     try:
         _loop.call_soon_threadsafe(
             _downlink_queue.put_nowait,
-            framed,
+            (frame_id, framed),
         )
     except RuntimeError:
+        _delete_outbound_frame(frame_id)
         return False
     return True
 
@@ -138,9 +208,14 @@ async def _flush_downlink(client: BleakClient):
 
     while True:
         try:
-            framed = _downlink_queue.get_nowait()
+            item = _downlink_queue.get_nowait()
         except asyncio.QueueEmpty:
             break
+
+        if isinstance(item, tuple):
+            frame_id, framed = item
+        else:
+            frame_id, framed = None, item
 
         try:
             for off in range(0, len(framed), chunk_size):
@@ -152,6 +227,10 @@ async def _flush_downlink(client: BleakClient):
                 if off + chunk_size < len(framed):
                     await asyncio.sleep(0.01)
 
+            # The BLE write completed; only now is the persisted frame done.
+            if frame_id is not None:
+                _delete_outbound_frame(frame_id)
+
             logger.info(
                 f"Sent downlink ({len(framed)} bytes, chunk={chunk_size})"
             )
@@ -160,7 +239,7 @@ async def _flush_downlink(client: BleakClient):
             await asyncio.sleep(0.03)
         except Exception:
             # Put unsent/failed frame back so reconnect or caller visibility isn't silently lost.
-            _downlink_queue.put_nowait(framed)
+            _downlink_queue.put_nowait(item)
             raise
 
 
@@ -186,6 +265,12 @@ async def connect_to_esp32():
     _loop = asyncio.get_running_loop()
     _uplink_queue = asyncio.Queue()
     _downlink_queue = asyncio.Queue()
+    restored = _restore_outbound_frames()
+    if restored:
+        logger.info(
+            "Restored %s persisted outbound BLE frame(s) from previous run",
+            restored,
+        )
 
     while True:
 

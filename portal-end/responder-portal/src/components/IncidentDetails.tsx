@@ -5,6 +5,7 @@ import { getPrimaryResponse } from '../utils/primaryResponse'
 import { formatClock, formatRelativeTime } from '../utils/relativeTime'
 import { incidentCoordinates, incidentPlace, hasIncidentLocation } from '../utils/location'
 import EmergencyIcon from './EmergencyIcon'
+import IncidentVoiceMessages from './IncidentVoiceMessages'
 import PriorityMeter from './PriorityMeter'
 import ResponderAssignment, {
   type ResponderAssignmentController,
@@ -182,6 +183,10 @@ export default function IncidentDetails({
           </p>
           {incident.attempt ? <p className="field-note">Delivery attempt {incident.attempt}</p> : null}
         </section>
+
+        {incident.msgId != null ? (
+          <IncidentVoiceMessages userId={incident.userId} incidentMsgId={incident.msgId} />
+        ) : null}
 
         <div className="detail-actions">
           {onToggleDispatch ? (

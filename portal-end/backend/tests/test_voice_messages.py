@@ -6,6 +6,7 @@ states.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import struct
 import sys
@@ -30,7 +31,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
 from database import Base, SessionLocal, engine  # noqa: E402
-from models import Message, User  # noqa: E402
+from models import Message, Report, User  # noqa: E402
 from packets import packet_codec, packet_handler  # noqa: E402
 from packets.serial_schema import AudioChunk, AudioMeta, MsgAck  # noqa: E402
 from routes import messages as messages_route  # noqa: E402
@@ -71,6 +72,30 @@ def _add_user(user_id: int = 42, origin: int = 1) -> None:
                 origin=origin,
                 first_seen=now,
                 last_seen=now,
+            )
+        )
+        db.commit()
+
+
+def _add_report(msg_id: int, user_id: int = 42, origin: int = 1) -> None:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.add(
+            Report(
+                msg_id=msg_id,
+                attempt=0,
+                user_id=user_id,
+                origin=origin,
+                path=[origin],
+                category=1,
+                people=1,
+                needs=0,
+                location="Test location",
+                message="Need help",
+                status="received",
+                resolved=False,
+                priority=1,
+                created_at=now,
             )
         )
         db.commit()
@@ -359,3 +384,147 @@ def test_voice_upload_validates_type_and_empty_body(client, isolated_voice_env):
         headers={"content-type": "audio/webm"},
     )
     assert empty.status_code == 400
+
+
+def test_voice_upload_rejects_another_users_report_and_keeps_own_association(
+    client, isolated_voice_env, tmp_path
+):
+    _add_user(42, origin=1)
+    _add_user(43, origin=2)
+    _add_report(700001, user_id=43, origin=2)
+
+    rejected = client.post(
+        _audio_url(
+            "/api/messages/voice",
+            user_id=42,
+            direction="uplink",
+            sender="Civilian",
+            reply_to=700001,
+        ),
+        content=b"OggS" + b"\x01" * 500,
+        headers={"content-type": "audio/ogg;codecs=opus"},
+    )
+    assert rejected.status_code == 403
+    assert "own SOS" in rejected.json()["detail"]
+    assert isolated_voice_env == []
+    audio_dir = tmp_path / "audio"
+    assert not audio_dir.exists() or not any(audio_dir.iterdir())
+    with SessionLocal() as db:
+        assert db.query(Message).count() == 0
+
+    _add_report(700002, user_id=42, origin=1)
+    accepted = client.post(
+        _audio_url(
+            "/api/messages/voice",
+            user_id=42,
+            direction="uplink",
+            sender="Civilian",
+            reply_to=700002,
+        ),
+        content=b"OggS" + b"\x02" * 500,
+        headers={"content-type": "audio/ogg;codecs=opus"},
+    )
+    assert accepted.status_code == 201, accepted.text
+    data = accepted.json()
+    assert data["reply_to"] == 700002
+    assert data["sender"] == "Civilian"
+    assert data["audio"]["size_bytes"] == 504
+    assert "storage_name" not in data["audio"]
+    assert len(list((tmp_path / "audio").iterdir())) == 1
+
+    unrelated = client.post(
+        _audio_url(
+            "/api/messages/voice",
+            user_id=42,
+            direction="uplink",
+            sender="Civilian",
+            reply_to=0,
+        ),
+        content=b"webm-unrelated",
+        headers={"content-type": "audio/webm"},
+    )
+    assert unrelated.status_code == 201, unrelated.text
+    scoped = client.get("/api/messages?user_id=42&reply_to=700002").json()
+    assert [row["id"] for row in scoped] == [data["id"]]
+    assert client.get("/api/messages?user_id=43&reply_to=700002").json() == []
+
+
+def test_voice_retrieval_is_user_scoped_and_blocks_bad_storage_names(
+    client, isolated_voice_env, tmp_path
+):
+    _add_user(42, origin=1)
+    _add_user(43, origin=2)
+    blob = b"\x1aE\xdf\xa3" + b"\x03" * 1200
+    response = client.post(
+        _audio_url(
+            "/api/messages/voice",
+            user_id=42,
+            direction="uplink",
+            duration_ms=2500,
+        ),
+        content=blob,
+        headers={"content-type": "audio/webm;codecs=opus"},
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+
+    for ident in (data["id"], data["msg_id"]):
+        allowed = client.get(f"/api/messages/{ident}/audio?user_id=42")
+        assert allowed.status_code == 200
+        assert allowed.content == blob
+        assert allowed.headers["cache-control"] == "private, no-store"
+        assert allowed.headers["x-content-type-options"] == "nosniff"
+        hidden = client.get(f"/api/messages/{ident}/audio?user_id=43")
+        assert hidden.status_code == 404
+        assert "unavailable" not in hidden.text.lower()
+
+    outside = tmp_path / "outside.webm"
+    outside.write_bytes(b"not-inside-storage")
+    with SessionLocal() as db:
+        message = db.get(Message, data["id"])
+        message.audio.storage_name = "../outside.webm"
+        db.commit()
+    traversal = client.get(f"/api/messages/{data['id']}/audio?user_id=42")
+    assert traversal.status_code == 404
+
+    with SessionLocal() as db:
+        message = db.get(Message, data["id"])
+        message.audio.storage_name = "missing.webm"
+        db.commit()
+    missing = client.get(f"/api/messages/{data['id']}/audio?user_id=42")
+    assert missing.status_code == 404
+
+
+def test_interrupted_voice_upload_removes_partial_file_and_row(
+    client, isolated_voice_env, tmp_path
+):
+    _add_user()
+
+    class InterruptedRequest:
+        headers = {"content-type": "audio/webm;codecs=opus"}
+
+        async def stream(self):
+            yield b"partial-audio"
+            raise asyncio.CancelledError()
+
+    with SessionLocal() as db:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(
+                messages_route.upload_voice_message(
+                    request=InterruptedRequest(),
+                    user_id=42,
+                    direction="uplink",
+                    sender="Civilian",
+                    reply_to=0,
+                    duration_ms=1000,
+                    transport="http",
+                    db=db,
+                )
+            )
+
+    audio_dir = tmp_path / "audio"
+    assert audio_dir.exists()
+    assert not any(audio_dir.iterdir())
+    assert isolated_voice_env == []
+    with SessionLocal() as db:
+        assert db.query(Message).count() == 0

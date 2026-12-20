@@ -7,6 +7,7 @@
 
 #include <Arduino.h>
 #include <atomic>
+#include <esp_heap_caps.h>
 #if __has_include(<BLEDevice.h>)
 #define NET0_BLE_LEGACY 1
 #include <BLEDevice.h>
@@ -30,6 +31,7 @@
 #define MAX_CONNECTIONS 3
 
 static std::atomic<int> connectionCount{0};  // written by BLE task, read by loop()
+static std::atomic<bool> advRestartPending{false};  // callbacks only flag; loop() restarts advertising
 #if NET0_BLE_LEGACY
 static BLEServer *server = nullptr;
 static BLECharacteristic *characteristic = nullptr;
@@ -135,16 +137,21 @@ bool nextBackendAudio(Packet &packet) {
 
 // ---------- outgoing queue ----------
 // loop() puts frames in; senderTask() takes them out once they've been sent.
-#define QUEUE_LEN 16
+// Keep these queues small: Wi-Fi + ESP-NOW + Bluedroid leave only ~30 KB heap
+// at boot, and a BLE GATT connection needs a chunk of it (the old 16-frame
+// outQueue + 8-slot audio queue left Bluedroid failing on first connect).
+#define QUEUE_LEN 4
 #define MAX_FRAME (2 + 1024)
 
 struct Frame {
   uint32_t msgId;  // 0 = don't track (e.g. heartbeats)
   uint16_t len;
+  uint8_t type;    // Packet.type (payload[0]) for send-result reporting
   uint8_t data[MAX_FRAME];  // [u16 length][payload]
 };
 
 static QueueHandle_t outQueue;
+static BleSendResultCallback sendResultCallback = nullptr;
 static uint32_t waitingIds[QUEUE_LEN];  // msg_ids currently in the queue
 static portMUX_TYPE waitingLock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -168,6 +175,10 @@ static void setWaiting(uint32_t oldId, uint32_t newId) {
   portEXIT_CRITICAL(&waitingLock);
 }
 
+void setBleSendResultCallback(BleSendResultCallback callback) {
+  sendResultCallback = callback;
+}
+
 bool queueForBackend(const uint8_t *payload, size_t len, uint32_t msgId) {
   static Frame f;  // only called from loop(), so one buffer is enough
   if (len > MAX_FRAME - 2) return false;
@@ -175,6 +186,7 @@ bool queueForBackend(const uint8_t *payload, size_t len, uint32_t msgId) {
 
   f.msgId = msgId;
   f.len = len + 2;
+  f.type = len > 0 ? payload[0] : 0;
   f.data[0] = len & 0xFF;
   f.data[1] = len >> 8;
   memcpy(f.data + 2, payload, len);
@@ -188,7 +200,8 @@ unsigned backendQueueDepth() {
 }
 
 // Sends one frame as BLE notifications, split into MTU-sized chunks.
-static void sendFrame(const Frame &f) {
+// Returns true only after every chunk was accepted by the BLE stack.
+static bool sendFrame(const Frame &f) {
   // One notification carries at most MTU - 3 bytes. notify() goes to every
   // connected laptop, so use the smallest MTU among them.
   uint16_t mtu = 0;
@@ -198,11 +211,13 @@ static void sendFrame(const Frame &f) {
   size_t chunk = (mtu > 3) ? mtu - 3 : 20;
 
   for (size_t off = 0; off < f.len; off += chunk) {
+    if (connectionCount.load() <= 0) return false;
     size_t n = min(chunk, (size_t)(f.len - off));
     characteristic->setValue((uint8_t *)f.data + off, n);
     characteristic->notify();
     delay(5);  // give the BLE stack time to send before the next chunk
   }
+  return connectionCount.load() > 0;
 #else
   for (const BLEConnInfo &conn : server.getConnections()) {
     uint16_t peerMtu = conn.getMTU();
@@ -211,10 +226,16 @@ static void sendFrame(const Frame &f) {
   size_t chunk = (mtu > 3) ? mtu - 3 : 20;
 
   for (size_t off = 0; off < f.len; off += chunk) {
+    if (connectionCount.load() <= 0) return false;
     size_t n = min(chunk, (size_t)(f.len - off));
-    characteristic.notify(f.data + off, n);
+    BTStatus st = characteristic.notify(f.data + off, n);
+    if (!st) {
+      Serial.printf("[ble] notify failed: %s\n", st.toString());
+      return false;
+    }
     delay(5);  // give the BLE stack time to send before the next chunk
   }
+  return connectionCount.load() > 0;
 #endif
 }
 
@@ -226,18 +247,27 @@ static void senderTask(void *) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
-    sendFrame(f);
-    xQueueReceive(outQueue, &f, 0);  // dequeue only after it was sent
+    bool ok = sendFrame(f);
+    // Dequeue only after the send attempt. A failed frame is dropped (the
+    // origin node keeps retrying until ACKed) and reported as a failure.
+    xQueueReceive(outQueue, &f, 0);
     if (f.msgId) setWaiting(f.msgId, 0);
-    Serial.printf("[ble] sent %u bytes to backend (%u still queued)\n", f.len, backendQueueDepth());
+    if (ok)
+      Serial.printf("[ble] sent %u bytes to backend (%u still queued)\n", f.len, backendQueueDepth());
+    else
+      Serial.printf("[ble] send failed, dropped %u bytes (msg %08X)\n", f.len, f.msgId);
+    if (sendResultCallback) sendResultCallback(f.type, f.msgId, ok);
+    if (!ok) vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
 
 void setupBluetooth() {
   ackQueue = xQueueCreate(16, sizeof(uint32_t));
-  messageQueue = xQueueCreate(4, BK_MESSAGE_LEN_V2);
-  audioQueue = xQueueCreate(8, sizeof(Packet));
+  messageQueue = xQueueCreate(2, BK_MESSAGE_LEN_V2);
+  audioQueue = xQueueCreate(2, sizeof(Packet));
   outQueue = xQueueCreate(QUEUE_LEN, sizeof(Frame));
+  Serial.printf("[mem] BLE queues: free=%u largest=%u min=%u\n", ESP.getFreeHeap(),
+                heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), ESP.getMinFreeHeap());
 
 #if NET0_BLE_LEGACY
   BLEDevice::init(DEVICE_NAME);
@@ -275,14 +305,17 @@ void setupBluetooth() {
     connectionCount++;
     Serial.printf("[ble] device connected: %s (%d connected)\n",
                   conn.getAddress().toString().c_str(), connectionCount.load());
-    if (connectionCount.load() < MAX_CONNECTIONS) BLE.startAdvertising();
+    // Never call BLE.startAdvertising() from this callback: it runs on the
+    // Bluedroid BTC task and waits for that same task to acknowledge the adv
+    // command, which only ends in a timeout. loop() restarts it instead.
+    if (connectionCount.load() < MAX_CONNECTIONS) advRestartPending.store(true);
   });
   server.onDisconnect([](BLEServer &s, const BLEConnInfo &conn, uint8_t reason) {
     if (connectionCount > 0) connectionCount--;
     rxLen = 0;  // drop any half-received downlink frame
     Serial.printf("[ble] device disconnected (%d connected, reason=0x%02X)\n",
                   connectionCount.load(), reason);
-    BLE.startAdvertising();
+    advRestartPending.store(true);
   });
 
   static const BLEUUID serviceUuid(SERVICE_UUID);
@@ -307,8 +340,23 @@ void setupBluetooth() {
   BLE.startAdvertising();
 #endif
   Serial.printf("[ble] advertising as \"%s\"\n", DEVICE_NAME);
+  Serial.printf("[mem] BLE ready: free=%u largest=%u min=%u\n", ESP.getFreeHeap(),
+                heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), ESP.getMinFreeHeap());
 
   xTaskCreate(senderTask, "ble_sender", 4096, nullptr, 1, nullptr);
+}
+
+// Called from loop(). Restarts advertising after connect/disconnect outside the
+// Bluedroid callback task (see onConnect/onDisconnect above).
+void updateBluetooth() {
+#if !NET0_BLE_LEGACY
+  if (!advRestartPending.exchange(false)) return;
+  if (connectionCount.load() >= MAX_CONNECTIONS) return;
+  if (BLE.getAdvertising().isAdvertising()) return;
+  BTStatus st = BLE.startAdvertising();
+  if (!st) Serial.printf("[ble] restart advertising failed: %s\n", st.toString());
+  else Serial.printf("[ble] advertising restarted (%d connected)\n", connectionCount.load());
+#endif
 }
 
 bool bluetoothConnected() {

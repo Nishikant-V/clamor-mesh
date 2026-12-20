@@ -17,7 +17,7 @@ def utcnow() -> datetime:
 # still takes precedence for tests or PostgreSQL deployments.
 _BACKEND_DIR = Path(__file__).resolve().parent
 _DEFAULT_SQLITE_URL = f"sqlite:///{(_BACKEND_DIR / 'portal.db').as_posix()}"
-DATABASE_URL = os.getenv("DATABASE_URL", _DEFAULT_SQLITE_URL)
+DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip() or _DEFAULT_SQLITE_URL
 
 # Normalize PostgreSQL URLs for psycopg (v3)
 if DATABASE_URL.startswith("postgres://"):
@@ -27,9 +27,14 @@ elif DATABASE_URL.startswith("postgresql://"):
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 
+_connect_args = (
+    {"check_same_thread": False, "timeout": 15}
+    if is_sqlite
+    else {}
+)
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False} if is_sqlite else {},
+    connect_args=_connect_args,
     pool_pre_ping=True,
 )
 

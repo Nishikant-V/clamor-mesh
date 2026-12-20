@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from database import Base, engine
-from models import Assignment, Message, NetworkEvent, Node, Report, Responder, User, VoiceMessage  # noqa: F401
+from models import Assignment, Message, NetworkEvent, Node, OutboundFrame, Report, Responder, User, VoiceMessage  # noqa: F401
 from network_monitor import reconcile_gateway_ble_state_on_startup
 from packets import esp_manager
 from packets.packet_handler import mark_stale_nodes_offline
@@ -52,7 +52,11 @@ CORS_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:5173"
+        "http://help,http://help.com,http://www.help.com,"
+        "http://192.168.4.2,"
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://192.168.4.2:5173,http://help.com:5173,"
+        "http://www.help.com:5173"
     ).split(",")
     if origin.strip()
 ]

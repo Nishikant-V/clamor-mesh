@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ai.cluster import load_clusters
 from ai.llm import call_llm, gemini_configured, llm_in_cooldown, parse_llm_json
+from ai.local_intelligence import build_local_brief, build_local_plan
 from ai import prompts as prompt_store
 from ai.process import apply_result_to_report, process_packet
 from models.message import Message
@@ -183,6 +184,7 @@ def build_plan(
     *,
     groups: dict[str, list[Report]] | None = None,
     ensure_ai: bool = True,
+    force_local: bool = False,
 ) -> RescuePlan | None:
     del responder_position, responder_route  # portal no longer tracks responder GPS
     if ensure_ai:
@@ -208,9 +210,9 @@ def build_plan(
     network = _network(db)
     draft = _draft_text(report, cluster)
 
-    if not gemini_configured():
-        logger.warning("Cannot build agent plan without GEMINI_API_KEY")
-        return None
+    if force_local or not gemini_configured():
+        logger.info("Using deterministic local rescue plan (Gemini not used)")
+        return build_local_plan(report, cluster, draft=draft, network=network)
 
     prompt = prompt_store.render(
         "agent_plan",
@@ -238,13 +240,13 @@ def build_plan(
     )
     raw = call_llm(prompt, system="Return only valid JSON. Do not invent facts or claim any route is safe.")
     if not raw:
-        logger.warning("Gemini returned no agent plan")
-        return None
+        logger.warning("Gemini returned no agent plan; using deterministic local plan")
+        return build_local_plan(report, cluster, draft=draft, network=network)
     try:
         return _parse_plan(raw, report=report, cluster=cluster, draft=draft)
     except Exception:
-        logger.exception("Agent plan generation failed")
-        return None
+        logger.exception("Agent plan generation failed; using deterministic local plan")
+        return build_local_plan(report, cluster, draft=draft, network=network)
 
 
 def build_brief(
@@ -252,6 +254,7 @@ def build_brief(
     *,
     groups: dict[str, list[Report]] | None = None,
     ensure_ai: bool = True,
+    force_local: bool = False,
 ) -> AgentBriefOut:
     if ensure_ai:
         ensure_report_ai(db)
@@ -274,10 +277,11 @@ def build_brief(
             signals=["Mesh waiting for traffic"],
             verify=[],
             generated_at=_now(),
+            source="local",
         )
 
-    if not gemini_configured():
-        return _empty_brief(reports, groups, network)
+    if force_local or not gemini_configured():
+        return build_local_brief(reports, groups, network)
 
     clusters_payload = [
         {
@@ -312,7 +316,7 @@ def build_brief(
     )
     raw = call_llm(prompt, system="Return only valid JSON for the operational brief.")
     if not raw:
-        return _empty_brief(reports, groups, network)
+        return build_local_brief(reports, groups, network)
     try:
         payload = parse_llm_json(raw)
         return AgentBriefOut(
@@ -326,8 +330,8 @@ def build_brief(
             generated_at=_now(),
         )
     except Exception:
-        logger.exception("Failed to parse Gemini brief")
-        return _empty_brief(reports, groups, network)
+        logger.exception("Failed to parse Gemini brief; using deterministic local brief")
+        return build_local_brief(reports, groups, network)
 
 
 def send_check_in(db: Session, report_id: int, text: str, approved: bool) -> Message:
@@ -360,6 +364,9 @@ def send_check_in(db: Session, report_id: int, text: str, approved: bool) -> Mes
     )
     db.add(msg)
     db.flush()
+    # Commit before queueing so the durable outbound-frame insert does not
+    # contend with this session's SQLite write transaction.
+    db.commit()
     msg.status = "sent" if queue_downlink(frame_packet(encode_downlink(downlink))) else "pending"
     db.commit()
     db.refresh(msg)

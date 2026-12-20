@@ -276,6 +276,7 @@ def _handle_report(
         )
 
         _send_ack(
+            db,
             send_downlink,
             target_node=pkt.origin,
             user_id=pkt.user_id,
@@ -316,14 +317,15 @@ def _handle_report(
         f"Saved report msg_id={pkt.msg_id} user={pkt.user_id}"
     )
 
+    db.add(report)
     ack_queued = _send_ack(
+        db,
         send_downlink,
         target_node=pkt.origin,
         user_id=pkt.user_id,
         acked_msg_id=pkt.msg_id,
     )
     report.acked_at = utcnow() if ack_queued else None
-    db.add(report)
     _record_packet("uplink", "report", pkt.msg_id, pkt.origin, "ack_queued" if ack_queued else "saved")
 
     return True
@@ -354,6 +356,7 @@ def _handle_user_reply(
         )
 
         _send_ack(
+            db,
             send_downlink,
             target_node=pkt.origin,
             user_id=pkt.user_id,
@@ -381,6 +384,7 @@ def _handle_user_reply(
     )
 
     _send_ack(
+        db,
         send_downlink,
         target_node=pkt.origin,
         user_id=pkt.user_id,
@@ -393,7 +397,7 @@ def _handle_audio_meta(db: Session, pkt: AudioMeta, send_downlink) -> None:
     upsert_user(db, user_id=pkt.user_id, origin=pkt.origin)
     existing = db.query(MessageRow).filter(MessageRow.msg_id == pkt.msg_id).first()
     if existing is not None:
-        _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
+        _send_ack(db, send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
         return
 
     content_type, extension = _MESH_AUDIO_TYPES.get(pkt.codec, _MESH_AUDIO_TYPES[1])
@@ -421,7 +425,7 @@ def _handle_audio_meta(db: Session, pkt: AudioMeta, send_downlink) -> None:
         received_chunks=[],
     )
     db.add(message)
-    _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
+    _send_ack(db, send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
     _record_packet("uplink", "audio_meta", pkt.msg_id, pkt.origin, "receiving")
 
 
@@ -446,7 +450,7 @@ def _handle_audio_chunk(db: Session, pkt: AudioChunk, send_downlink) -> None:
         if len(received) == expected:
             voice.message.status = "received"
             _record_packet("uplink", "audio_chunk", pkt.msg_id, pkt.origin, "received")
-    _send_ack(send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
+    _send_ack(db, send_downlink, pkt.origin, pkt.user_id, pkt.msg_id)
 
 
 def _handle_msg_ack(db: Session, pkt: MsgAck) -> None:
@@ -466,6 +470,7 @@ def _handle_msg_ack(db: Session, pkt: MsgAck) -> None:
 
 
 def _send_ack(
+    db: Session,
     send_downlink,
     target_node: int,
     user_id: int,
@@ -474,6 +479,11 @@ def _send_ack(
 
     if send_downlink is None:
         return False
+
+    # Persist any staged report/message state first. queue_downlink may insert a
+    # durable outbound frame on its own session and must not wait behind this
+    # session's SQLite write transaction.
+    db.commit()
 
     ack = Ack(
         target_node=target_node,

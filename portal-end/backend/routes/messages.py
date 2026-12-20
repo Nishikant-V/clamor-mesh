@@ -1,5 +1,6 @@
 import random
 import os
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -26,8 +27,10 @@ from packets.serial_schema import Message as DownlinkMessage
 from schemas.message import MessageOut
 
 router = APIRouter(prefix="/api/messages", tags=["messages"])
+logger = logging.getLogger(__name__)
 
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
+MESH_MAX_AUDIO_BYTES = 255 * 240
 AUDIO_STORAGE_DIR = Path(
     os.getenv("AUDIO_STORAGE_DIR", str(Path(__file__).resolve().parents[1] / "storage" / "audio"))
 ).resolve()
@@ -77,6 +80,42 @@ def _audio_content_type(value: str | None) -> str:
     if content_type not in _AUDIO_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Unsupported audio format")
     return content_type
+
+
+def _voice_storage_path(storage_name: str) -> Path:
+    """Resolve a database-held audio filename inside the dedicated directory."""
+    if (
+        not storage_name
+        or Path(storage_name).name != storage_name
+        or "/" in storage_name
+        or "\\" in storage_name
+        or storage_name in {".", ".."}
+    ):
+        raise HTTPException(status_code=404, detail="Voice recording is unavailable")
+    root = AUDIO_STORAGE_DIR.resolve()
+    path = (root / storage_name).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Voice recording is unavailable")
+    return path
+
+
+def _validate_voice_report_target(db: Session, user_id: int, reply_to: int) -> None:
+    """Reject attaching a recording to another user's SOS report.
+
+    A not-yet-synced report is allowed because over-the-air SOS and direct
+    HTTP audio can arrive in either order. If the report is already stored,
+    it must belong to the uploader.
+    """
+    if not reply_to:
+        return
+    report = db.query(Report).filter(Report.msg_id == reply_to).first()
+    if report is not None and report.user_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Voice message can only reference your own SOS report",
+        )
 
 
 @router.get("", response_model=list[MessageOut])
@@ -146,6 +185,9 @@ def send_message(payload: MessageSend, db: Session = Depends(get_db)):
     db.flush()
 
     framed = frame_packet(encode_downlink(downlink))
+    # Commit the message before queueing its durable outbound frame so the
+    # queue's own DB write never waits behind this request's SQLite write lock.
+    db.commit()
     msg.status = "sent" if queue_downlink(framed) else "pending"
 
     db.commit()
@@ -179,16 +221,37 @@ async def upload_voice_message(
         raise HTTPException(status_code=404, detail="User not found")
     if direction == "downlink" and user.origin is None:
         raise HTTPException(status_code=400, detail="User has no origin node; cannot route voice")
+    _validate_voice_report_target(db, user_id, reply_to)
     content_type = _audio_content_type(request.headers.get("content-type"))
     declared_size = request.headers.get("content-length")
-    if declared_size and declared_size.isdigit() and int(declared_size) > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="Audio recording is too large")
+    if declared_size and declared_size.isdigit():
+        declared_bytes = int(declared_size)
+        if declared_bytes > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="Audio recording is too large")
+        if (
+            direction == "downlink"
+            and transport == "mesh"
+            and declared_bytes > MESH_MAX_AUDIO_BYTES
+        ):
+            raise HTTPException(
+                status_code=413,
+                detail="Voice recording exceeds the offline mesh fallback limit",
+            )
+
+    sender_name = (sender or "").strip()
+    if direction == "downlink":
+        sender_name = sender_name or "Portal"
+    else:
+        sender_name = sender_name or (user.name or "").strip() or "Civilian"
+    sender_name = sender_name[:SENDER_MAX]
 
     AUDIO_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     storage_name = f"{uuid4().hex}{_AUDIO_EXTENSIONS[content_type]}"
     path = AUDIO_STORAGE_DIR / storage_name
-    size_bytes = 0
+    outbound_frames: list[bytes] = []
+    committed = False
     try:
+        size_bytes = 0
         with path.open("xb") as output:
             async for chunk in request.stream():
                 size_bytes += len(chunk)
@@ -197,36 +260,16 @@ async def upload_voice_message(
                 output.write(chunk)
         if size_bytes == 0:
             raise HTTPException(status_code=400, detail="Audio recording is empty")
-        if direction == "downlink" and transport == "mesh" and size_bytes > 255 * 240:
-            raise HTTPException(
-                status_code=413,
-                detail="Voice recording exceeds the offline mesh fallback limit",
-            )
+        if direction == "downlink" and transport == "mesh":
+            if size_bytes > MESH_MAX_AUDIO_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Voice recording exceeds the offline mesh fallback limit",
+                )
 
         # The mesh metadata packet ID doubles as the conversation message ID
         # so over-the-air notifications and backend rows stay associated.
         voice_id = random.randint(1, 0x7FFFFFFF)
-        message = Message(
-            msg_id=voice_id,
-            direction=direction,
-            user_id=user_id,
-            reply_to=reply_to,
-            target_node=user.origin if direction == "downlink" else None,
-            path=None,
-            sender=sender.strip() or ("Portal" if direction == "downlink" else "Civilian"),
-            text="Voice message",
-            status="pending" if direction == "downlink" else "received",
-            created_at=datetime.now(timezone.utc),
-        )
-        message.audio = VoiceMessage(
-            storage_name=storage_name,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            duration_ms=duration_ms,
-        )
-        db.add(message)
-        db.commit()
-        db.refresh(message)
         if direction == "downlink":
             if transport == "mesh":
                 # Offline fallback: full compressed audio as bounded chunks.
@@ -239,7 +282,7 @@ async def upload_voice_message(
                     duration_ms=duration_ms,
                     audio=path.read_bytes(),
                 )
-                queued = all(queue_downlink(frame_packet(frame)) for frame in frames)
+                outbound_frames = [frame_packet(frame) for frame in frames]
             else:
                 # Primary path: one lightweight metadata notification only.
                 notification = encode_audio_notification(
@@ -250,19 +293,68 @@ async def upload_voice_message(
                     content_type=content_type,
                     duration_ms=duration_ms,
                 )
-                queued = queue_downlink(frame_packet(notification))
-            message.status = "sent" if queued else "pending"
+                outbound_frames = [frame_packet(notification)]
+
+        message = Message(
+            msg_id=voice_id,
+            direction=direction,
+            user_id=user_id,
+            reply_to=reply_to,
+            target_node=user.origin if direction == "downlink" else None,
+            path=None,
+            sender=sender_name,
+            text="Voice message",
+            status="pending" if direction == "downlink" else "received",
+            created_at=datetime.now(timezone.utc),
+        )
+        message.audio = VoiceMessage(
+            storage_name=storage_name,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            duration_ms=duration_ms,
+        )
+        db.add(message)
+        db.commit()
+        committed = True
+        db.refresh(message)
+    except BaseException:
+        # Roll back metadata and remove any partial file on invalid or
+        # interrupted uploads (including client disconnects/cancellations) so
+        # no orphaned rows or files remain.
+        db.rollback()
+        if not committed:
+            path.unlink(missing_ok=True)
+        raise
+
+    if direction == "downlink":
+        queued = False
+        try:
+            queued = all(queue_downlink(framed) for framed in outbound_frames)
+        except Exception:
+            logger.exception("Failed to queue voice message %s", message.id)
+        message.status = "sent" if queued else "pending"
+        try:
             db.commit()
             db.refresh(message)
-        return message
-    except Exception:
-        db.rollback()
-        path.unlink(missing_ok=True)
-        raise
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Voice message %s remains stored but delivery status could not be updated",
+                message.id,
+            )
+            try:
+                db.refresh(message)
+            except Exception:
+                pass
+    return message
 
 
 @router.get("/{message_id}/audio")
-def get_voice_message(message_id: int, db: Session = Depends(get_db)):
+def get_voice_message(
+    message_id: int,
+    user_id: Optional[int] = Query(None, ge=1, le=65535),
+    db: Session = Depends(get_db),
+):
     message = db.get(Message, message_id)
     if message is None:
         # The mesh notification carries the over-the-air msg_id, which the
@@ -270,12 +362,19 @@ def get_voice_message(message_id: int, db: Session = Depends(get_db)):
         message = db.query(Message).filter(Message.msg_id == message_id).first()
     if not message or not message.audio:
         raise HTTPException(status_code=404, detail="Voice message not found")
-    path = AUDIO_STORAGE_DIR / message.audio.storage_name
+    if user_id is not None and message.user_id != user_id:
+        # Do not reveal whether another conversation's recording exists.
+        raise HTTPException(status_code=404, detail="Voice message not found")
+    path = _voice_storage_path(message.audio.storage_name)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Voice recording is unavailable")
     return FileResponse(
         path,
         media_type=message.audio.content_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

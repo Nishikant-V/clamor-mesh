@@ -63,6 +63,7 @@ export default function ChatThread({ userId, active = true, compact = false, com
   const lastUserIdRef = useRef<number | null>(null)
   const typed = useRef<string | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
   const recordStartedAt = useRef(0)
   const chunks = useRef<Blob[]>([])
   const cancelled = useRef(false)
@@ -110,6 +111,16 @@ export default function ChatThread({ userId, active = true, compact = false, com
 
   useEffect(() => {
     return () => {
+      cancelled.current = true
+      if (recorder.current?.state === 'recording') {
+        try {
+          recorder.current.stop()
+        } catch {
+          // Recorder already stopped.
+        }
+      }
+      streamRef.current?.getTracks().forEach(track => track.stop())
+      streamRef.current = null
       if (voiceUrlRef.current) URL.revokeObjectURL(voiceUrlRef.current)
     }
   }, [])
@@ -152,6 +163,7 @@ export default function ChatThread({ userId, active = true, compact = false, com
     setLocalError(null)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
       const preferred = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus'].find(MediaRecorder.isTypeSupported)
       // 24 kbps Opus keeps a 6-second clip around 18 KB, small enough for the
       // chunked ESP-NOW offline fallback (255 × 240 B limit) without the server
@@ -166,6 +178,7 @@ export default function ChatThread({ userId, active = true, compact = false, com
       }
       mediaRecorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop())
+        if (streamRef.current === stream) streamRef.current = null
         const blob = new Blob(chunks.current, { type: mediaRecorder.mimeType || 'audio/webm' })
         if (!cancelled.current && blob.size) {
           const url = URL.createObjectURL(blob)
@@ -179,6 +192,8 @@ export default function ChatThread({ userId, active = true, compact = false, com
       mediaRecorder.start()
       setRecording(true)
     } catch (err) {
+      streamRef.current?.getTracks().forEach(track => track.stop())
+      streamRef.current = null
       const denied = err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
       setLocalError(denied ? 'Microphone access was denied.' : errorMessage(err, 'Could not start recording.'))
       setRecording(false)
@@ -252,7 +267,7 @@ export default function ChatThread({ userId, active = true, compact = false, com
                   {formatDayLabel(message.created_at)}
                 </div>
               )}
-              <Bubble message={message} onRetry={retry} busy={sending} />
+              <Bubble message={message} conversationUserId={userId} onRetry={retry} busy={sending} />
             </Fragment>
           )
         })}
@@ -380,10 +395,12 @@ function deliveryInfo(message: PortalMessage): DeliveryInfo | null {
 
 function Bubble({
   message,
+  conversationUserId,
   onRetry,
   busy,
 }: {
   message: PortalMessage
+  conversationUserId: number
   onRetry: (localId: number) => Promise<void>
   busy: boolean
 }) {
@@ -397,13 +414,17 @@ function Bubble({
       data-message-id={message.id}
     >
       {message.audio && message.audio.size_bytes > 0 ? (
-        <VoicePlayer messageId={message.id} durationMs={message.audio.duration_ms} />
+        <VoicePlayer
+          messageId={message.id}
+          userId={message.user_id ?? conversationUserId}
+          durationMs={message.audio.duration_ms}
+        />
       ) : (
         <p>{message.text}</p>
       )}
       <div className="bubble-meta">
         <span>
-          {outgoing ? message.sender || 'Portal' : 'Civilian'}
+          {outgoing ? message.sender || 'Portal' : message.sender || 'Civilian'}
           {message.created_at ? ` · ${formatTime(message.created_at)}` : ''}
         </span>
         {info && (
@@ -568,21 +589,31 @@ function AudioPlayer({
   )
 }
 
-function VoicePlayer({ messageId, durationMs }: { messageId: number; durationMs: number | null }) {
+export function VoicePlayer({
+  messageId,
+  userId,
+  durationMs,
+}: {
+  messageId: number
+  userId?: number | null
+  durationMs: number | null
+}) {
   const [src, setSrc] = useState<string | null>(null)
   useEffect(() => {
     let active = true
+    const query = userId != null ? `?user_id=${encodeURIComponent(String(userId))}` : ''
+    const path = `/api/messages/${messageId}/audio${query}`
     getApiBase()
       .then(base => {
-        if (active) setSrc(`${base}/api/messages/${messageId}/audio`)
+        if (active) setSrc(`${base}${path}`)
       })
       .catch(() => {
-        if (active) setSrc(`/api/messages/${messageId}/audio`)
+        if (active) setSrc(path)
       })
     return () => {
       active = false
     }
-  }, [messageId])
+  }, [messageId, userId])
   if (!src) {
     return (
       <div className="voice-player loading" role="status">

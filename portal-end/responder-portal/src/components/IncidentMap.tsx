@@ -1,24 +1,60 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import type { Feature, FeatureCollection } from 'geojson'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.heat'
+import { leafletLayer } from 'protomaps-leaflet'
+import { PMTiles, type Source } from 'pmtiles'
 import type { AiResponder, Incident } from '../types/incident'
 import type { ResponderProfile, RouteCoordinate } from '../types/responder'
 import { emergencyIconHtml } from './EmergencyIcon'
 import { AI_RESPONDERS, RESPONDER_COLOR, RESPONDER_LABEL, RESPONDER_SHORT } from '../utils/responders'
-import { buildStreetGraph, routeDispatch, type StreetGraph } from '../utils/streetRoute'
+import { loadBengaluruStreetGraph, routeDispatch, type StreetGraph } from '../utils/streetRoute'
 import { incidentCoordinates } from '../utils/location'
 import {
-  CARTO_TILES_ENABLED,
   DEFAULT_MAP_CENTER,
   DEFAULT_MAP_ZOOM,
+  isWithinOfflineMapCoverage,
   MAX_MAP_ZOOM,
   MAP_ATTRIBUTION,
-  MAP_TILE_STYLES,
   MIN_MAP_ZOOM,
+  OFFLINE_MAP_COVERAGE_LABEL,
+  OFFLINE_MAP_COVERAGE_NOTE,
+  OFFLINE_MAP_EXTENT_LABEL,
+  OFFLINE_MAP_FILE,
+  OFFLINE_MAP_MAX_DATA_ZOOM,
+  PORTAL_REGION_BOUNDS,
   type MapTheme,
 } from '../config/map'
+
+// protomaps-leaflet's Leaflet frontend extends the global `L` namespace, while
+// Vite loads Leaflet's UMD build as a module without assigning window.L.
+if (typeof window !== 'undefined') {
+  ;(window as typeof window & { L?: unknown }).L = L
+}
+
+/**
+ * Reads the bundled PMTiles archive from an in-memory buffer so the offline
+ * map works on any static file server, including servers without HTTP Range
+ * support. PMTiles' default FetchSource requires byte-range responses.
+ */
+class InMemoryPmtilesSource implements Source {
+  private readonly key: string
+  private readonly bytes: Uint8Array
+
+  constructor(key: string, buffer: ArrayBuffer) {
+    this.key = key
+    this.bytes = new Uint8Array(buffer)
+  }
+
+  getKey(): string {
+    return this.key
+  }
+
+  async getBytes(offset: number, length: number, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    return { data: this.bytes.slice(offset, offset + length).buffer as ArrayBuffer }
+  }
+}
 
 export interface DispatchStop {
   id: string
@@ -658,17 +694,15 @@ function clusterSignature(cluster: IncidentCluster): string {
   ].join('|')
 }
 
-function leftChromeWidth(map: L.Map): number {
-  const workspace = map.getContainer().closest('.workspace') as HTMLElement | null
-  const queue = workspace?.querySelector('.queue-panel') as HTMLElement | null
-  const peek = workspace?.querySelector('.report-detail-peek') as HTMLElement | null
-  const queueW = queue?.getBoundingClientRect().width ?? 380
-  const peekW = peek ? peek.getBoundingClientRect().width + 12 : 0
-  return queueW + peekW + 24
+interface MapInsets {
+  top: number
+  right: number
+  bottom: number
+  left: number
 }
 
-/** Map-container pixels covered by the incident list on the left and the dispatch dock on the right. */
-function focusInsets(map: L.Map): { left: number; right: number } {
+/** Map-container pixels covered by the incident list, detail panel and docks. */
+function focusInsets(map: L.Map): MapInsets {
   const mapRect = map.getContainer().getBoundingClientRect()
   const workspace = map.getContainer().closest('.workspace')
   const blockers = [
@@ -676,9 +710,17 @@ function focusInsets(map: L.Map): { left: number; right: number } {
     workspace?.querySelector('.report-detail-peek'),
     document.querySelector('.corner-stack'),
   ]
-  let left = 24
-  let right = 24
+  let top = 20
+  let right = 20
+  let bottom = 20
+  let left = 20
+  // On narrow screens the compact toolbar, coverage notice and bottom-sheet
+  // incident list frame the map; keep fitted content clear of those overlays.
+  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches) {
+    top = Math.max(top, 106)
+  }
   const midX = (mapRect.left + mapRect.right) / 2
+  const midY = (mapRect.top + mapRect.bottom) / 2
   for (const node of blockers) {
     if (!(node instanceof HTMLElement)) continue
     const rect = node.getBoundingClientRect()
@@ -689,17 +731,56 @@ function focusInsets(map: L.Map): { left: number; right: number } {
       rect.bottom > mapRect.top + 8 &&
       rect.top < mapRect.bottom - 8
     if (!overlaps) continue
+    // Bottom sheets and wide overlays (mobile queue/details) block vertical space
+    // rather than one side of the map.
+    if (rect.width > mapRect.width * 0.58) {
+      const centerY = (rect.top + rect.bottom) / 2
+      if (centerY < midY) top = Math.max(top, rect.bottom - mapRect.top + 14)
+      else bottom = Math.max(bottom, mapRect.bottom - rect.top + 14)
+      continue
+    }
     const centerX = (rect.left + rect.right) / 2
-    if (centerX < midX) left = Math.max(left, rect.right - mapRect.left + 28)
-    else right = Math.max(right, mapRect.right - rect.left + 28)
+    if (centerX < midX) left = Math.max(left, rect.right - mapRect.left + 14)
+    else right = Math.max(right, mapRect.right - rect.left + 14)
   }
-  const minGap = 140
-  if (left + right > mapRect.width - minGap) {
-    const scale = Math.max(0.2, (mapRect.width - minGap) / Math.max(1, left + right))
+  const minGapX = 140
+  if (left + right > mapRect.width - minGapX) {
+    const scale = Math.max(0.2, (mapRect.width - minGapX) / Math.max(1, left + right))
     left *= scale
     right *= scale
   }
-  return { left, right }
+  const minGapY = 140
+  if (top + bottom > mapRect.height - minGapY) {
+    const scale = Math.max(0.2, (mapRect.height - minGapY) / Math.max(1, top + bottom))
+    top *= scale
+    bottom *= scale
+  }
+  return { top, right, bottom, left }
+}
+
+function fitRegionBounds(map: L.Map, animate: boolean) {
+  const insets = focusInsets(map)
+  const options: L.FitBoundsOptions = {
+    paddingTopLeft: [insets.left + 12, insets.top + 12],
+    paddingBottomRight: [insets.right + 12, insets.bottom + 12],
+    animate,
+    ...(animate ? { duration: 0.45 } : {}),
+  }
+  const bounds = L.latLngBounds(PORTAL_REGION_BOUNDS)
+  if (animate) map.flyToBounds(bounds, options)
+  else map.fitBounds(bounds, options)
+}
+
+/**
+ * True when the map centre is outside the bundled archive's verified detailed
+ * extent. Detailed tiles cover the whole responder service region; service-
+ * region framing leaves outer map margins beyond the archive, so checking the
+ * centre avoids false alarms at normal framing while still warning when the
+ * dispatcher pans away from verified offline coverage.
+ */
+function mapCenterOutsideDetailedCoverage(map: L.Map): boolean {
+  const center = map.getCenter()
+  return !isWithinOfflineMapCoverage(center.lat, center.lng)
 }
 
 const PIN_FOCUS_ZOOM = 17.5
@@ -771,13 +852,13 @@ function clusterScreenLayout(
 /** Zoom out only as far as needed so the whole cluster sits in the open map. */
 function fitClusterInFreeSpace(map: L.Map, cluster: IncidentCluster) {
   const size = map.getSize()
-  const { left, right } = focusInsets(map)
+  const { left, right, top, bottom } = focusInsets(map)
   const popup = clusterPopupBox(map)
   const margin = 20
   const freeLeft = left + margin
   const freeRight = right + margin
-  const freeTop = margin
-  const freeBottom = margin
+  const freeTop = top + margin
+  const freeBottom = bottom + margin
   const availW = Math.max(64, size.x - freeLeft - freeRight)
   const availH = Math.max(64, size.y - freeTop - freeBottom)
   const snap = map.options.zoomSnap || 0.25
@@ -812,11 +893,11 @@ function flyPinIntoView(
   const requested = options?.zoom ?? PIN_FOCUS_ZOOM
   const zoom = options?.allowZoomOut ? requested : Math.max(map.getZoom(), requested)
   const size = map.getSize()
-  const { left, right } = focusInsets(map)
+  const { left, right, top, bottom } = focusInsets(map)
   const desiredX = left + (size.x - left - right) / 2
   // Shift the target down so content above it (cluster popup) stays in frame.
   const topPad = options?.topPad ?? 0
-  const desiredY = size.y / 2 + topPad / 2
+  const desiredY = top + (size.y - top - bottom) / 2 + topPad / 2
   const projected = map.project(latlng, zoom)
   const centerPoint = L.point(
     projected.x - desiredX + size.x / 2,
@@ -886,34 +967,6 @@ function applyPinElementSize(marker: L.Marker, button: HTMLButtonElement, size: 
   }
 }
 
-/** Theme-aware styling for the locally hosted street/building/park overlay. */
-function overlayStyle(feature: Feature | undefined, theme: MapTheme): L.PathOptions {
-  const properties = feature?.properties as Record<string, unknown> | undefined
-  const dark = theme === 'dark'
-  if (properties?.highway) {
-    const path = properties.highway === 'footway' || properties.highway === 'path'
-    return {
-      color: dark ? '#93a6b5' : '#5b6c7b',
-      weight: path ? 0.7 : 1.1,
-      opacity: dark ? 0.34 : 0.28,
-      fillOpacity: 0,
-    }
-  }
-  return properties?.leisure
-    ? {
-        color: dark ? '#4b8868' : '#4c8a65',
-        weight: 1,
-        fillColor: dark ? '#1d3a2b' : '#d7eddd',
-        fillOpacity: dark ? 0.55 : 0.62,
-      }
-    : {
-        color: dark ? '#586b7c' : '#7f91a1',
-        weight: 0.4,
-        fillColor: dark ? '#26323d' : '#e2e9f0',
-        fillOpacity: dark ? 0.7 : 0.62,
-      }
-}
-
 const ROUTE_COLORS: Record<MapTheme, { casing: string; dash: string }> = {
   dark: { casing: '#39b878', dash: '#b8f2c5' },
   light: { casing: '#1a8b58', dash: '#0c7045' },
@@ -921,11 +974,11 @@ const ROUTE_COLORS: Record<MapTheme, { casing: string; dash: string }> = {
 
 const TILE_LAYER_HIDDEN_CLASS = 'net0-map-tiles-hidden'
 
-function setTileLayerVisible(layer: L.TileLayer, visible: boolean) {
+function setTileLayerVisible(layer: L.GridLayer, visible: boolean) {
   layer.getContainer()?.classList.toggle(TILE_LAYER_HIDDEN_CLASS, !visible)
 }
 
-const MAP_VIEW_STORAGE_KEY = 'net0.responder.mapView.v1'
+const MAP_VIEW_STORAGE_KEY = 'net0.responder.mapView.v2'
 
 type StoredMapView = { lat: number; lng: number; zoom: number }
 let memoryMapView: StoredMapView | null = null
@@ -997,13 +1050,10 @@ export default function IncidentMap({
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
-  const tileLayerRef = useRef<L.TileLayer | null>(null)
-  const tileLayersRef = useRef<Partial<Record<MapTheme, L.TileLayer>>>({})
-  const tilePrefetchTimerRef = useRef<number | null>(null)
+  const tileLayerRef = useRef<L.GridLayer | null>(null)
+  const tileLayersRef = useRef<Partial<Record<MapTheme, L.GridLayer>>>({})
   const tileThemeRef = useRef<MapTheme | null>(null)
-  const tilesDisabledRef = useRef(!CARTO_TILES_ENABLED)
-  const tileErrorCountRef = useRef(0)
-  const overlayLayerRef = useRef<L.GeoJSON | null>(null)
+  const pmtilesRef = useRef<PMTiles | null>(null)
   const themeRef = useRef(theme)
   const markersRef = useRef<Map<string, { marker: L.Marker; button: HTMLButtonElement }>>(new Map())
   const layerRef = useRef<L.LayerGroup | null>(null)
@@ -1033,9 +1083,9 @@ export default function IncidentMap({
   const clearSelectRef = useRef(onClearSelection)
   const selectedRef = useRef(selectedId)
   const clusterFitTokenRef = useRef(0)
-  const didFit = useRef(readStoredMapView() != null)
   const [mapError, setMapError] = useState(false)
-  const [tilesUnavailable, setTilesUnavailable] = useState(!CARTO_TILES_ENABLED)
+  const [basemapState, setBasemapState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [outOfCoverage, setOutOfCoverage] = useState(false)
   const [streetGraph, setStreetGraph] = useState<StreetGraph | null>(null)
   const syncMapChromeRef = useRef<(map: L.Map, opts?: { syncHeat?: boolean }) => void>(() => {})
   const onDispatchEtasRef = useRef(onDispatchEtas)
@@ -1111,65 +1161,45 @@ export default function IncidentMap({
     }
   }
 
-  function disableTiles(map: L.Map) {
-    if (tilesDisabledRef.current || mapRef.current !== map) return
-    tilesDisabledRef.current = true
-    if (tilePrefetchTimerRef.current != null) {
-      window.clearTimeout(tilePrefetchTimerRef.current)
-      tilePrefetchTimerRef.current = null
-    }
-    for (const layer of Object.values(tileLayersRef.current)) {
-      if (!layer) continue
-      try {
-        map.removeLayer(layer)
-      } catch {
-        // The map may already be tearing down; removing the layer is best-effort.
-      }
-    }
-    tileLayersRef.current = {}
-    tileLayerRef.current = null
-    tileErrorCountRef.current = 0
-    setTilesUnavailable(true)
-  }
-
   /**
-   * Keep one Leaflet tile layer per basemap style. The inactive style loads
-   * hidden in the background so switching themes only toggles visibility:
-   * no redraw, no network wait, and no exposure to Leaflet's fractional-zoom
-   * redraw bug (which requests non-integer {z} tiles that CARTO rejects).
+   * Build one offline Protomaps vector layer per theme from the bundled
+   * PMTiles archive. Both themes stack in the tile pane; switching toggles
+   * visibility so the camera and markers are never disturbed.
    */
-  function ensureTileLayer(map: L.Map, layerTheme: MapTheme, visible: boolean): L.TileLayer {
+  function ensureTileLayer(map: L.Map, layerTheme: MapTheme, visible: boolean): L.GridLayer | null {
     const existing = tileLayersRef.current[layerTheme]
     if (existing) {
       setTileLayerVisible(existing, visible)
       return existing
     }
-    const style = MAP_TILE_STYLES[layerTheme]
-    const layer = L.tileLayer(style.url, {
+    const archive = pmtilesRef.current
+    if (!archive) return null
+    try {
       // Attribution is added once on the map so two mounted layers do not duplicate it.
-      attribution: '',
-      subdomains: style.subdomains,
-      maxZoom: style.maxZoom,
-    })
-    layer.on('tileerror', () => {
-      if (tilesDisabledRef.current) return
-      tileErrorCountRef.current += 1
-      const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
-      // Missing/blocked tiles must never block markers or the incident list;
-      // drop the raster layer and keep showing local map data.
-      if (browserOffline || tileErrorCountRef.current >= 8) disableTiles(map)
-    })
-    layer.on('tileload', () => {
-      tileErrorCountRef.current = 0
-    })
-    layer.addTo(map)
-    const container = layer.getContainer()
-    if (container) {
-      container.classList.add('net0-map-tiles', `net0-map-tiles-${layerTheme}`)
+      const layer = leafletLayer({
+        // protomaps-leaflet bundles pmtiles v3 types; the v4 PMTiles API used
+        // here is compatible at runtime (getZxy/getHeader).
+        url: archive as never,
+        flavor: layerTheme,
+        maxDataZoom: OFFLINE_MAP_MAX_DATA_ZOOM,
+        minZoom: MIN_MAP_ZOOM,
+        maxZoom: MAX_MAP_ZOOM,
+        noWrap: true,
+        attribution: '',
+      }) as unknown as L.GridLayer
+      layer.addTo(map)
+      const container = layer.getContainer()
+      if (container) {
+        container.classList.add('net0-map-tiles', `net0-map-tiles-${layerTheme}`)
+      }
+      setTileLayerVisible(layer, visible)
+      tileLayersRef.current[layerTheme] = layer
+      return layer
+    } catch (error) {
+      console.error('Offline basemap layer could not be created', error)
+      setBasemapState('unavailable')
+      return null
     }
-    setTileLayerVisible(layer, visible)
-    tileLayersRef.current[layerTheme] = layer
-    return layer
   }
 
   syncMapChromeRef.current = (map, opts) => {
@@ -1209,68 +1239,85 @@ export default function IncidentMap({
       preferCanvas: true,
     })
     mapRef.current = map
-    L.control.zoom({ position: 'bottomleft' }).addTo(map)
+    L.control.zoom({ position: 'topright' }).addTo(map)
     map.attributionControl.setPrefix(false)
     map.attributionControl.addAttribution(MAP_ATTRIBUTION)
     // Persist the dispatcher's chosen camera across view switches and reloads.
     // Ignore moveend fired by container resizing (e.g. dispatch rail opening):
     // Leaflet pans pixel offsets to keep the geographic view, not a user move.
     let preservingResize = false
+    const syncCoverage = () => setOutOfCoverage(mapCenterOutsideDetailedCoverage(map))
+    // While first-load chrome is still settling (queue rows, bottom sheet,
+    // dispatch rail), keep the service region fitted. The first real map
+    // interaction hands control back to the dispatcher.
+    let autoFitRegion = !storedView
+    const refitRegionIfPending = () => {
+      if (!autoFitRegion) return
+      fitRegionBounds(map, false)
+      syncCoverage()
+    }
+    const stopAutoFit = () => {
+      autoFitRegion = false
+    }
+    // The initial fit is not a user camera choice, so it must not be persisted
+    // or treated as a stored view (React StrictMode remounts effects in dev).
+    const settleTimer = window.setTimeout(() => {
+      if (autoFitRegion) persistMapView(map)
+      autoFitRegion = false
+    }, 2500)
+    const mapContainer = map.getContainer()
+    mapContainer.addEventListener('pointerdown', stopAutoFit)
+    mapContainer.addEventListener('wheel', stopAutoFit, { passive: true })
+    mapContainer.addEventListener('keydown', stopAutoFit)
     const onMoveEnd = () => {
       if (preservingResize) return
-      didFit.current = true
-      persistMapView(map)
+      if (!autoFitRegion) persistMapView(map)
+      syncCoverage()
     }
     map.on('moveend', onMoveEnd)
-
-    const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
-    let prefetchFallback: number | null = null
-    if (CARTO_TILES_ENABLED && !browserOffline) {
-      tilesDisabledRef.current = false
-      tileErrorCountRef.current = 0
-      setTilesUnavailable(false)
-      const initialTheme = themeRef.current
-      tileThemeRef.current = initialTheme
-      const initialLayer = ensureTileLayer(map, initialTheme, true)
-      tileLayerRef.current = initialLayer
-      // Warm the alternate basemap once the active map has settled. A short
-      // timeout after `load` keeps initial map rendering fast; the fallback
-      // timer covers a slow or interrupted tile batch.
-      const warmAlternateTheme = () => {
-        if (tilesDisabledRef.current || mapRef.current !== map) return
-        if (tilePrefetchTimerRef.current != null) return
-        tilePrefetchTimerRef.current = window.setTimeout(() => {
-          tilePrefetchTimerRef.current = null
-          if (tilesDisabledRef.current || mapRef.current !== map) return
-          const alternate: MapTheme = tileThemeRef.current === 'dark' ? 'light' : 'dark'
-          if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
-        }, 200)
-      }
-      initialLayer.once('load', warmAlternateTheme)
-      prefetchFallback = window.setTimeout(warmAlternateTheme, 1400)
+    if (storedView) {
+      syncCoverage()
     } else {
-      tilesDisabledRef.current = true
-      tileThemeRef.current = themeRef.current
-      setTilesUnavailable(true)
+      // First load frames the complete responder service region (north/east
+      // Hoskote-Sulibele-Koralur-Beguru, Whitefield corridor, south Sarjapura-
+      // Attibele-Anekal-Hosur) in the map area not covered by the incident list.
+      fitRegionBounds(map, false)
+      syncCoverage()
     }
-    const onBrowserOffline = () => disableTiles(map)
-    const onBrowserOnline = () => {
-      if (!CARTO_TILES_ENABLED || !tilesDisabledRef.current || mapRef.current !== map) return
-      tilesDisabledRef.current = false
-      tileErrorCountRef.current = 0
-      setTilesUnavailable(false)
-      const activeTheme = themeRef.current
-      tileThemeRef.current = activeTheme
-      const layer = ensureTileLayer(map, activeTheme, true)
-      tileLayerRef.current = layer
-      layer.once('load', () => {
-        if (tilesDisabledRef.current || mapRef.current !== map) return
-        const alternate: MapTheme = activeTheme === 'dark' ? 'light' : 'dark'
-        if (!tileLayersRef.current[alternate]) ensureTileLayer(map, alternate, false)
-      })
+
+    // Fetch the bundled PMTiles archive once from the local portal server and
+    // render it offline in Leaflet. This never touches an external tile host.
+    const basemapController = new AbortController()
+    const basemapUrl = `${import.meta.env.BASE_URL}${OFFLINE_MAP_FILE}`
+    const loadOfflineBasemap = async () => {
+      try {
+        const response = await fetch(basemapUrl, { signal: basemapController.signal })
+        if (!response.ok) throw new Error(`Offline map request failed (HTTP ${response.status})`)
+        const buffer = await response.arrayBuffer()
+        if (basemapController.signal.aborted || mapRef.current !== map) return
+        if (buffer.byteLength === 0) throw new Error('Offline map archive is empty')
+        const archive = new PMTiles(new InMemoryPmtilesSource(basemapUrl, buffer))
+        const header = await archive.getHeader()
+        if (basemapController.signal.aborted || mapRef.current !== map) return
+        if (header.tileType !== 1) {
+          throw new Error('Offline map archive does not contain vector tiles')
+        }
+        pmtilesRef.current = archive
+        const activeTheme = themeRef.current
+        tileThemeRef.current = activeTheme
+        const layer = ensureTileLayer(map, activeTheme, true)
+        if (!layer) return
+        tileLayerRef.current = layer
+        setBasemapState('ready')
+      } catch (error) {
+        if (basemapController.signal.aborted || mapRef.current !== map) return
+        console.error('Offline basemap could not load', error)
+        pmtilesRef.current = null
+        tileThemeRef.current = null
+        setBasemapState('unavailable')
+      }
     }
-    window.addEventListener('offline', onBrowserOffline)
-    window.addEventListener('online', onBrowserOnline)
+    void loadOfflineBasemap()
 
     clusterLayerRef.current = L.layerGroup().addTo(map)
     patchLeafletHeatZoomAnimation()
@@ -1320,28 +1367,13 @@ export default function IncidentMap({
     })
 
     const controller = new AbortController()
-    fetch(`${import.meta.env.BASE_URL}maps/atlanta.geojson`, { signal: controller.signal })
-      .then(response => {
-        if (!response.ok) throw Error('Local map unavailable')
-        return response.json()
-      })
-      .then((data: FeatureCollection) => {
+    loadBengaluruStreetGraph(controller.signal)
+      .then(graph => {
         if (controller.signal.aborted) return
-        setStreetGraph(buildStreetGraph(data))
-        const overlay = {
-          type: 'FeatureCollection' as const,
-          features: data.features.filter(feature => {
-            const p = feature.properties
-            return Boolean(p?.highway || p?.building || p?.leisure)
-          }),
-        }
-        overlayLayerRef.current = L.geoJSON(overlay, {
-          interactive: false,
-          style: feature => overlayStyle(feature, themeRef.current),
-        }).addTo(map)
+        setStreetGraph(graph)
       })
       .catch(error => {
-        if (error.name !== 'AbortError') setMapError(true)
+        if (error instanceof Error && error.name !== 'AbortError') setMapError(true)
       })
 
     // Pan the pixel origin (without changing geographic center/zoom) so panes
@@ -1357,16 +1389,28 @@ export default function IncidentMap({
     onResize()
     const observer = new ResizeObserver(onResize)
     observer.observe(host.current!)
+    // Queue/bottom-sheet geometry settles after the first data render; refit
+    // the service region until the dispatcher interacts with the map.
+    const chromeObserver = new ResizeObserver(() => refitRegionIfPending())
+    const workspaceEl = map.getContainer().closest('.workspace')
+    if (workspaceEl) chromeObserver.observe(workspaceEl)
+    const queuePanelEl = workspaceEl?.querySelector('.queue-panel')
+    if (queuePanelEl) chromeObserver.observe(queuePanelEl)
+    const queueMutation = new MutationObserver(() => refitRegionIfPending())
+    if (queuePanelEl) {
+      queueMutation.observe(queuePanelEl, { childList: true, subtree: true, characterData: true })
+    }
+    refitRegionIfPending()
     return () => {
+      basemapController.abort()
       controller.abort()
       observer.disconnect()
-      window.removeEventListener('offline', onBrowserOffline)
-      window.removeEventListener('online', onBrowserOnline)
-      if (prefetchFallback != null) window.clearTimeout(prefetchFallback)
-      if (tilePrefetchTimerRef.current != null) {
-        window.clearTimeout(tilePrefetchTimerRef.current)
-        tilePrefetchTimerRef.current = null
-      }
+      chromeObserver.disconnect()
+      queueMutation.disconnect()
+      window.clearTimeout(settleTimer)
+      mapContainer.removeEventListener('pointerdown', stopAutoFit)
+      mapContainer.removeEventListener('wheel', stopAutoFit)
+      mapContainer.removeEventListener('keydown', stopAutoFit)
       // map.remove() can fire moveend after Leaflet has torn down the map pane.
       map.off('moveend', onMoveEnd)
       map.remove()
@@ -1374,7 +1418,7 @@ export default function IncidentMap({
       tileLayerRef.current = null
       tileLayersRef.current = {}
       tileThemeRef.current = null
-      overlayLayerRef.current = null
+      pmtilesRef.current = null
       layerRef.current = null
       routeLayerRef.current = null
       assignmentRouteLayerRef.current = null
@@ -1394,24 +1438,27 @@ export default function IncidentMap({
     }
   }, [])
 
-  // Switch basemap style by toggling two pre-warmed tile layers in place, so
-  // map centre, zoom, markers, selection and persisted view stay untouched and
-  // the switch is immediate even on fractional (fitBounds) zoom levels.
+  // Switch basemap style by toggling two pre-rendered local PMTiles layers in
+  // place, so map centre, zoom, markers, selection and persisted view stay
+  // untouched. The switch is immediate and makes no network request.
   // Layout effect swaps tiles before paint, so both themes never show mixed.
   useLayoutEffect(() => {
     themeRef.current = theme
     const map = mapRef.current
-    if (map && !tilesDisabledRef.current && tileThemeRef.current !== theme) {
+    if (map && pmtilesRef.current && tileThemeRef.current !== theme) {
       const previousTheme = tileThemeRef.current
       tileThemeRef.current = theme
       const nextLayer = ensureTileLayer(map, theme, true)
-      if (previousTheme) {
-        const previousLayer = tileLayersRef.current[previousTheme]
-        if (previousLayer && previousLayer !== nextLayer) setTileLayerVisible(previousLayer, false)
+      if (nextLayer) {
+        if (previousTheme) {
+          const previousLayer = tileLayersRef.current[previousTheme]
+          if (previousLayer && previousLayer !== nextLayer) setTileLayerVisible(previousLayer, false)
+        }
+        tileLayerRef.current = nextLayer
+      } else {
+        tileThemeRef.current = previousTheme
       }
-      tileLayerRef.current = nextLayer
     }
-    overlayLayerRef.current?.setStyle(feature => overlayStyle(feature, theme))
   }, [theme])
 
   useEffect(() => {
@@ -1603,23 +1650,6 @@ export default function IncidentMap({
     applyHighlights()
   }, [incidents])
 
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || didFit.current || selectedRef.current) return
-    const points = incidents.flatMap(incident => {
-      const point = coordinates(incident)
-      return point ? [point] : []
-    })
-    if (!points.length) return
-    didFit.current = true
-    const left = leftChromeWidth(map)
-    map.fitBounds(L.latLngBounds(points).pad(0.2), {
-      paddingTopLeft: [left, 32],
-      paddingBottomRight: [32, 32],
-      animate: false,
-    })
-  }, [incidents])
-
   const recommendedResponderKey = recommendedResponderIds.join(',')
 
   // Blue available responder markers and green recommended/selected markers.
@@ -1698,7 +1728,7 @@ export default function IncidentMap({
     }
   }, [responders, recommendedResponderKey, selectedResponderId])
 
-  // Selected/previewed and saved actual OSRM road-route geometry.
+  // Selected/previewed and saved local road-route geometry.
   useEffect(() => {
     const layer = assignmentRouteLayerRef.current
     if (!layer) return
@@ -1842,14 +1872,14 @@ export default function IncidentMap({
   function fitCoordinates(points: L.LatLngTuple[]) {
     const map = mapRef.current
     if (!map || !points.length) return
-    const { left, right } = focusInsets(map)
+    const { left, right, top, bottom } = focusInsets(map)
     if (points.length === 1) {
       flyPinIntoView(map, points[0], true, { zoom: 16, allowZoomOut: true })
       return
     }
     map.fitBounds(L.latLngBounds(points).pad(0.2), {
-      paddingTopLeft: [left, 48],
-      paddingBottomRight: [right, 48],
+      paddingTopLeft: [left, top],
+      paddingBottomRight: [right, bottom],
       animate: true,
       duration: 0.35,
       maxZoom: 16,
@@ -1916,11 +1946,7 @@ export default function IncidentMap({
     map.closePopup()
     openClusterIdRef.current = null
     applyHighlights()
-    map.flyTo(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, {
-      animate: true,
-      duration: 0.35,
-      easeLinearity: 0.35,
-    })
+    fitRegionBounds(map, true)
   }
 
   const locatedCount = incidents.filter(incident => coordinates(incident) != null).length
@@ -1946,6 +1972,9 @@ export default function IncidentMap({
         </span>
         <span>
           <i className="map-legend-line" aria-hidden /> Road route
+        </span>
+        <span className="map-coverage-chip" title={OFFLINE_MAP_COVERAGE_NOTE}>
+          <i className="map-coverage-dot" aria-hidden /> {OFFLINE_MAP_COVERAGE_LABEL}
         </span>
       </div>
       <div className="map-toolbar" role="group" aria-label="Map controls">
@@ -1982,11 +2011,17 @@ export default function IncidentMap({
           {missingLocationCount === 1 ? ' is' : ' are'} listed only.
         </p>
       )}
-      {(mapError || tilesUnavailable) && (
-        <p className="geo-warning">
-          {mapError
-            ? 'Local map could not load. Emergency markers remain available.'
-            : 'Street tiles unavailable. Emergency markers and coordinates remain available.'}
+      {(basemapState === 'unavailable' || outOfCoverage || mapError) && (
+        <p
+          className={`geo-warning${basemapState === 'ready' && outOfCoverage && !mapError ? ' coverage-warning' : ''}`}
+          role="status"
+          title={OFFLINE_MAP_COVERAGE_NOTE}
+        >
+          {basemapState === 'unavailable'
+            ? 'Offline street map unavailable. Emergency markers and coordinates remain available.'
+            : outOfCoverage
+              ? `Map view is outside the bundled offline detail extent (${OFFLINE_MAP_EXTENT_LABEL}). Detailed tiles cover the full responder service region; pan back over the service area for street-level detail.`
+              : 'Local routing data could not load. Emergency markers remain available.'}
         </p>
       )}
     </section>

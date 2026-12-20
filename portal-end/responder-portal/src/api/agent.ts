@@ -29,6 +29,7 @@ export interface AgentApiPlan {
   route_label: string
   route_note: string
   generated_at: string
+  source?: 'gemini' | 'local'
 }
 
 export interface AgentApiBrief {
@@ -40,6 +41,7 @@ export interface AgentApiBrief {
   signals: string[]
   verify: string[]
   generated_at: string
+  source?: 'gemini' | 'local'
 }
 
 export interface AgentRunResponse {
@@ -68,6 +70,7 @@ export interface DispatcherAction {
   text: string | null
   fingerprint: string
   gemini_ok: boolean
+  source?: 'gemini' | 'local'
 }
 
 export interface DispatcherBoard {

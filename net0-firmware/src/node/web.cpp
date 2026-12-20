@@ -1,7 +1,8 @@
 // Node web side: the report form + chat with responders, served two ways.
-//   - HTTP  on port 80:  works on every phone (captive portal popup), no GPS.
+//   - HTTP  on port 80:  direct access without GPS.
 //   - HTTPS on port 443: browsers only share GPS with secure pages. Needs
 //     data/cert.pem + data/key.pem (scripts/make_cert.sh) uploaded with uploadfs.
+// Unknown URLs return a normal 404 (no captive-portal redirect).
 // Both servers share the same handlers. They run on their own FreeRTOS tasks.
 #include "node.h"
 #include "packet.h"
@@ -521,14 +522,6 @@ static esp_err_t handleStatus(httpd_req_t *req) {
   return sendJson(req, "200 OK", json);
 }
 
-// Captive portal: any unknown URL (incl. phone OS connectivity checks) goes to the form.
-static esp_err_t redirectToForm(httpd_req_t *req, httpd_err_code_t) {
-  httpd_resp_set_status(req, "302 Found");
-  httpd_resp_set_hdr(req, "Location", httpd_get_global_user_ctx(req->handle) ? "https://" HTTPS_HOST "/" : "http://192.168.4.1/");
-  maybeCloseHttps(req);
-  return httpd_resp_send(req, nullptr, 0);
-}
-
 static void addRoutes(httpd_handle_t server) {
   const httpd_uri_t routes[] = {
       {"/", HTTP_GET, handleIndex, nullptr},
@@ -544,7 +537,6 @@ static void addRoutes(httpd_handle_t server) {
       {"/messages", HTTP_GET, handleMessages, nullptr},
   };
   for (const httpd_uri_t &r : routes) httpd_register_uri_handler(server, &r);
-  httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, redirectToForm);
 }
 
 // ---------- startup ----------
@@ -562,7 +554,7 @@ static uint8_t *loadPem(const char *path, size_t &len) {
   return buf;
 }
 
-static int secureMarker = 1;  // global_user_ctx != null marks the HTTPS server (for redirects)
+static int secureMarker = 1;  // global_user_ctx != null marks the HTTPS server
 
 static void logHeapStats(const char *tag) {
   size_t free8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -590,7 +582,7 @@ void webBegin() {
   voiceLock = xSemaphoreCreateMutex();
   logHeapStats("web_init_before");
 
-  // Plain HTTP on port 80 (captive portal + fallback without GPS).
+  // Plain HTTP on port 80 (direct access without GPS).
   httpd_config_t http = HTTPD_DEFAULT_CONFIG();
   http.server_port = 80;
   http.ctrl_port = 32768;

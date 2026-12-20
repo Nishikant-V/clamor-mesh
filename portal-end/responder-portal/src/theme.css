@@ -346,6 +346,9 @@
 [data-theme] .detail-muted { color: var(--text-muted); }
 [data-theme] .detail-facts dt { color: var(--text-muted); }
 [data-theme] .detail-facts dd { color: var(--text-1); }
+[data-theme] .incident-voice-meta { color: var(--text-muted); }
+[data-theme] .incident-voice-meta strong { color: var(--text-1); }
+[data-theme] .incident-voice-error { color: var(--danger-text); }
 [data-theme] .missing-location-alert {
   background: var(--warning-soft);
   border-color: var(--warning-border);
@@ -640,10 +643,8 @@
   color: var(--text-1);
   font-family: inherit;
 }
-[data-theme='dark'] .leaflet-tile-pane {
-  filter: brightness(1.85) contrast(1.04) saturate(1.16);
-}
-[data-theme='light'] .leaflet-tile-pane { filter: none; }
+/* Protomaps flavors already match each portal theme; no tile-pane filter is needed. */
+[data-theme] .leaflet-tile-pane { filter: none; }
 /* The inactive basemap style stays mounted and pre-warmed, hidden until needed. */
 .leaflet-tile-pane .net0-map-tiles-hidden { display: none; }
 [data-theme='dark'] .leaflet-heatmap-layer {
@@ -695,6 +696,11 @@
   background: var(--danger-soft);
   border: 1px solid var(--danger-border);
   color: var(--danger-text);
+}
+[data-theme] .geo-warning.coverage-warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
 }
 [data-theme] .leaflet-bar { border-color: var(--map-chrome-border); }
 [data-theme] .leaflet-control-zoom a,

@@ -40,6 +40,7 @@ class RescuePlan(BaseModel):
     route_label: str = "Preferred corridor"
     route_note: str = "Based on current responder and civilian GPS positions; verify access before entry."
     generated_at: datetime
+    source: Literal["gemini", "local"] = "gemini"
 
 
 class AgentBriefOut(BaseModel):
@@ -51,6 +52,7 @@ class AgentBriefOut(BaseModel):
     signals: list[str]
     verify: list[str]
     generated_at: datetime
+    source: Literal["gemini", "local"] = "gemini"
 
 
 class CheckInPreviewIn(BaseModel):
@@ -85,6 +87,7 @@ class DispatcherActionOut(BaseModel):
     text: str | None = None
     fingerprint: str
     gemini_ok: bool = True
+    source: Literal["gemini", "local"] = "gemini"
 
 
 class DispatcherBoardOut(BaseModel):

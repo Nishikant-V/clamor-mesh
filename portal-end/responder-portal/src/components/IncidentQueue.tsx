@@ -50,6 +50,7 @@ export default function IncidentQueue({
   responderAssignment,
 }: Props) {
   const [expandedUsers, setExpandedUsers] = useState<Set<number>>(() => new Set())
+  const [queueCollapsed, setQueueCollapsed] = useState(false)
 
   useEffect(() => {
     if (!agentExpandedUsers.length) return
@@ -159,7 +160,9 @@ export default function IncidentQueue({
   }
 
   return (
-    <div className={`queue-stack ${selectedIncident ? 'detail-open' : ''} ${peekUserId != null ? 'chat-open' : ''}`}>
+    <div
+      className={`queue-stack ${selectedIncident ? 'detail-open' : ''} ${peekUserId != null ? 'chat-open' : ''} ${queueCollapsed ? 'queue-collapsed' : ''}`.trim()}
+    >
       <section className="panel queue-panel" aria-labelledby="queue-heading" ref={panelRef}>
         <div className="panel-heading">
           <div className="queue-heading-title">
@@ -219,6 +222,28 @@ export default function IncidentQueue({
                 )}
               </div>
             )}
+            <button
+              type="button"
+              className="queue-collapse-btn"
+              aria-expanded={!queueCollapsed}
+              aria-controls="incident-queue-feed"
+              aria-label={queueCollapsed ? 'Expand incidents panel' : 'Collapse incidents panel'}
+              title={queueCollapsed ? 'Expand incidents' : 'Collapse incidents'}
+              onClick={() => {
+                setSortOpen(false)
+                setQueueCollapsed(collapsed => !collapsed)
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
+                <path
+                  d={queueCollapsed ? 'M3.5 10L8 5.5L12.5 10' : 'M3.5 6L8 10.5L12.5 6'}
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
           </div>
         </div>
         {agentMode ? (
@@ -238,7 +263,7 @@ export default function IncidentQueue({
             {notice}
           </p>
         ) : null}
-        <div className="incident-feed">
+        <div className="incident-feed" id="incident-queue-feed">
           {groups.length === 0 ? (
             <p className="queue-empty">{emptyMessage}</p>
           ) : (

@@ -144,6 +144,8 @@ def process_report_by_msg_id(
     prompt_name: str = DEFAULT_PROMPT,
     persist: bool = True,
 ) -> ProcessResult | None:
+    # Snapshot the report and release the DB session before the network call so
+    # a slow/offline Gemini timeout never holds a SQLite transaction or lock.
     db = SessionLocal()
     try:
         report = (
@@ -165,20 +167,34 @@ def process_report_by_msg_id(
             "gps_lon": report.gps_lon,
             "gps_accuracy": report.gps_accuracy,
         }
-        result = process_packet(data, prompt_name=prompt_name)
-
-        if persist and result.status == "ok":
-            apply_result_to_report(report, result)
-            db.commit()
-            db.refresh(report)
-
-        return result
     except Exception:
         db.rollback()
-        logger.exception("AI process failed for msg_id=%s", msg_id)
+        logger.exception("AI process failed to load msg_id=%s", msg_id)
         raise
     finally:
         db.close()
+
+    result = process_packet(data, prompt_name=prompt_name)
+
+    if persist and result.status == "ok":
+        db = SessionLocal()
+        try:
+            report = (
+                db.query(ReportRow)
+                .filter(ReportRow.msg_id == msg_id)
+                .first()
+            )
+            if report is not None:
+                apply_result_to_report(report, result)
+                db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("AI process failed to persist msg_id=%s", msg_id)
+            raise
+        finally:
+            db.close()
+
+    return result
 
 
 def enqueue_process_report(msg_id: int) -> None:

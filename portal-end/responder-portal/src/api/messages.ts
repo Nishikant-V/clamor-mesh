@@ -12,11 +12,13 @@ function normalizeMessage(message: PortalMessage): PortalMessage {
 export function listMessages(opts?: {
   userId?: number
   direction?: string
+  replyTo?: number
   limit?: number
 }): Promise<PortalMessage[]> {
   const params = new URLSearchParams()
   if (opts?.userId != null) params.set('user_id', String(opts.userId))
   if (opts?.direction) params.set('direction', opts.direction)
+  if (opts?.replyTo != null) params.set('reply_to', String(opts.replyTo))
   if (opts?.limit != null) params.set('limit', String(opts.limit))
   const query = params.toString()
   return request<PortalMessage[]>(`/api/messages${query ? `?${query}` : ''}`).then(messages =>

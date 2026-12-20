@@ -186,7 +186,16 @@ def call_llm(
             _last_error = "Gemini did not respond. Agent paused."
         return None
 
-    client = _client()
+    try:
+        client = _client()
+    except Exception as e:
+        # A missing/broken optional SDK or client initialization must behave
+        # like any other Gemini outage, never crash SOS/report handling.
+        _last_error = "Gemini did not respond. Agent paused."
+        _trip_cooldown()
+        logger.warning("Gemini client unavailable: %s", e)
+        return None
+
     if client is None:
         _last_error = "GEMINI_API_KEY is not set. Agent paused."
         logger.warning("GEMINI_API_KEY not set; skipping LLM call")
@@ -194,8 +203,14 @@ def call_llm(
 
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 
-    from google.genai import types
-    from google.genai import errors as genai_errors
+    try:
+        from google.genai import types
+        from google.genai import errors as genai_errors
+    except Exception as e:
+        _last_error = "Gemini did not respond. Agent paused."
+        _trip_cooldown()
+        logger.warning("Gemini SDK unavailable: %s", e)
+        return None
 
     config_kwargs: dict = {
         "automatic_function_calling": types.AutomaticFunctionCallingConfig(

@@ -234,7 +234,7 @@ export default function ResponderAssignment({
           {selectedCandidate ? (
             <div className="assignment-preview">
               <p className="field-note">
-                Actual OSRM road route previewed on the map: {selectedCandidate.eta_minutes}{' '}
+                Local road route previewed on the map: {selectedCandidate.eta_minutes}{' '}
                 min · {formatDistance(selectedCandidate.distance_m)}.
               </p>
               {flow.assignmentError ? (

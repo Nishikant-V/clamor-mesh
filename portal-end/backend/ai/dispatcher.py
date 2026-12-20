@@ -224,12 +224,19 @@ def _pending_lines(pending: list[Message]) -> str:
     return "\n".join(lines)
 
 
-def _wait(thought: str, fingerprint: str, *, gemini_ok: bool = True) -> DispatcherActionOut:
+def _wait(
+    thought: str,
+    fingerprint: str,
+    *,
+    gemini_ok: bool = True,
+    source: str = "gemini",
+) -> DispatcherActionOut:
     return DispatcherActionOut(
         thought=_clip(thought, _THOUGHT_MAX) or "Waiting.",
         type="wait",
         fingerprint=fingerprint,
         gemini_ok=gemini_ok,
+        source=source,
     )
 
 
@@ -251,6 +258,7 @@ def _route_action(
             type="dispatch",
             fingerprint=fingerprint,
             gemini_ok=action.gemini_ok,
+            source=action.source,
         )
     if not ids:
         if queued:
@@ -259,6 +267,7 @@ def _route_action(
                 type="dispatch",
                 fingerprint=fingerprint,
                 gemini_ok=action.gemini_ok,
+                source=action.source,
             )
         return action
     crew = _crew(route[0])
@@ -271,6 +280,7 @@ def _route_action(
         report_ids=ids,
         fingerprint=fingerprint,
         gemini_ok=action.gemini_ok,
+        source=action.source,
     )
 
 
@@ -538,9 +548,23 @@ def _answer_pending(
         thought = _clip(str(payload.get("thought") or thought), _THOUGHT_MAX) or thought
     if not text:
         if last_llm_error() and "API key" in last_llm_error():
-            return _wait(last_llm_error() or "Gemini rejected the API key. Agent paused.", fingerprint, gemini_ok=False)
+            return _wait(
+                last_llm_error() or "Gemini rejected the API key. Agent paused.",
+                fingerprint,
+                gemini_ok=False,
+                source="local",
+            )
         text = _fallback_reply(inbound if inbound != "(empty)" else "")
         thought = "Sending a short reply to their text."
+        return DispatcherActionOut(
+            thought=thought,
+            type="message",
+            user_id=user_id,
+            text=text,
+            fingerprint=fingerprint,
+            gemini_ok=False,
+            source="local",
+        )
     return DispatcherActionOut(
         thought=thought,
         type="message",
@@ -548,6 +572,42 @@ def _answer_pending(
         text=text,
         fingerprint=fingerprint,
     )
+
+
+def local_next_action(
+    db: Session,
+    *,
+    queued_report_ids: list[int],
+    suppressed_user_ids: list[int],
+    previous_action: str = "",
+) -> DispatcherActionOut:
+    """Deterministic offline dispatcher. Never calls Gemini or the network."""
+    del suppressed_user_ids, previous_action
+    reports, pending, fingerprint = load_board(db)
+    if not reports and not pending:
+        return _wait("Board is clear.", fingerprint, source="local")
+    if pending:
+        target = _reply_target(db, pending, reports)
+        if target is not None and target.user_id is not None:
+            inbound = (target.text or "").strip()
+            return DispatcherActionOut(
+                thought="Offline rule reply to their text.",
+                type="message",
+                user_id=int(target.user_id),
+                text=_fallback_reply(inbound if inbound != "(empty)" else ""),
+                fingerprint=fingerprint,
+                gemini_ok=False,
+                source="local",
+            )
+    queued = {int(item) for item in queued_report_ids}
+    starter = DispatcherActionOut(
+        thought="Offline rule dispatch.",
+        type="wait",
+        fingerprint=fingerprint,
+        gemini_ok=False,
+        source="local",
+    )
+    return _route_action(starter, reports, queued=queued, fingerprint=fingerprint)
 
 
 def next_action(
@@ -561,17 +621,26 @@ def next_action(
     if not reports and not pending:
         return _wait("Board is clear.", fingerprint)
 
+    if not gemini_configured():
+        logger.info("GEMINI_API_KEY is not set; using deterministic local dispatcher")
+        return local_next_action(
+            db,
+            queued_report_ids=queued_report_ids,
+            suppressed_user_ids=suppressed_user_ids,
+            previous_action=previous_action,
+        )
+
     if pending:
-        if not gemini_configured():
-            logger.warning("Dispatcher paused; GEMINI_API_KEY is not set")
-            return _wait("GEMINI_API_KEY is not set. Agent paused.", fingerprint, gemini_ok=False)
         reply = _answer_pending(db, pending, reports, fingerprint)
         if reply is not None:
+            if not reply.gemini_ok or reply.type == "wait":
+                return local_next_action(
+                    db,
+                    queued_report_ids=queued_report_ids,
+                    suppressed_user_ids=suppressed_user_ids,
+                    previous_action=previous_action,
+                )
             return reply
-
-    if not gemini_configured():
-        logger.warning("Dispatcher paused; GEMINI_API_KEY is not set")
-        return _wait("GEMINI_API_KEY is not set. Agent paused.", fingerprint, gemini_ok=False)
 
     queued = {int(item) for item in queued_report_ids}
     suppressed = {int(item) for item in suppressed_user_ids}
@@ -593,7 +662,13 @@ def next_action(
     )
     if not raw:
         if last_llm_error() and "API key" in last_llm_error():
-            return _wait(last_llm_error() or "Gemini rejected the API key. Agent paused.", fingerprint, gemini_ok=False)
+            logger.warning("Gemini rejected the API key; using deterministic local dispatcher")
+            return local_next_action(
+                db,
+                queued_report_ids=queued_report_ids,
+                suppressed_user_ids=suppressed_user_ids,
+                previous_action=previous_action,
+            )
         logger.warning("Gemini returned no dispatcher action; using the planned route")
         return _fallback_action(reports, queued=queued, fingerprint=fingerprint)
 

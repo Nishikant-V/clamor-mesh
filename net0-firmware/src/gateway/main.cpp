@@ -171,6 +171,52 @@ static bool wasAcked(uint32_t msgId) {
   return false;
 }
 
+// Track SOS report msg_ids so backend ACKs for actual SOS reports trigger the
+// 2-beep acknowledgement pattern (user_reply ACKs stay silent).
+#define SOS_TRACK_LEN 64
+static uint32_t sosTracked[SOS_TRACK_LEN];
+static uint8_t sosTrackedNext = 0;
+
+static bool isSosTracked(uint32_t msgId) {
+  if (msgId == 0) return false;
+  for (uint32_t id : sosTracked)
+    if (id == msgId) return true;
+  return false;
+}
+
+static void trackSos(uint32_t msgId) {
+  if (msgId == 0 || isSosTracked(msgId)) return;
+  sosTracked[sosTrackedNext] = msgId;
+  sosTrackedNext = (sosTrackedNext + 1) % SOS_TRACK_LEN;
+}
+
+// Only one forward-success beep per SOS msg_id even if the node retries after
+// a lost backend ACK. Called from the BLE sender task only.
+#define SOS_FORWARDED_LEN 32
+static uint32_t sosForwarded[SOS_FORWARDED_LEN];
+static uint8_t sosForwardedNext = 0;
+
+static bool markSosForwarded(uint32_t msgId) {
+  if (msgId == 0) return false;
+  for (uint32_t id : sosForwarded)
+    if (id == msgId) return false;
+  sosForwarded[sosForwardedNext] = msgId;
+  sosForwardedNext = (sosForwardedNext + 1) % SOS_FORWARDED_LEN;
+  return true;
+}
+
+// Runs on the BLE sender task after a frame was actually transmitted (or
+// failed). Only the SOS report uplink drives the buzzer; messages, replies,
+// heartbeats and ACK downlink frames stay silent.
+static void onBleSendResult(uint8_t packetType, uint32_t msgId, bool success) {
+  if (packetType != PKT_REPORT) return;
+  if (success) {
+    if (markSosForwarded(msgId)) buzzerTrigger(BUZZER_FORWARD_SUCCESS);
+  } else {
+    buzzerTrigger(BUZZER_FORWARD_FAILED);
+  }
+}
+
 static void floodAck(uint32_t msgId) {
   for (const Outgoing &o : outgoing) {
     if (o.used && o.pkt.type == PKT_ACK && o.pkt.ref_id == msgId) return;  // burst already active
@@ -183,11 +229,13 @@ static void floodAck(uint32_t msgId) {
 // Backend saved report/user_reply `msgId`: remember it and flood an ACK so its origin node stops retrying.
 static void backendAcked(uint32_t msgId) {
   Serial.printf("[ack] backend saved %08X\n", msgId);
-  if (!wasAcked(msgId)) {
+  bool firstAck = !wasAcked(msgId);
+  if (firstAck) {
     acked[ackedNext] = msgId;
     ackedNext = (ackedNext + 1) % ACKED_LEN;
   }
   triggerAckBlink();
+  if (firstAck && isSosTracked(msgId)) buzzerTrigger(BUZZER_ACK_RECEIVED);
   floodAck(msgId);
 }
 
@@ -231,7 +279,10 @@ static void handleRx(RxItem &item) {
 
   if (p.type == PKT_REPORT && !isSosAlertSeen(p.msg_id)) {
     markSosAlertSeen(p.msg_id);
-    triggerSosAlert(false);  // visual red SOS flash once per unique msg_id
+    trackSos(p.msg_id);
+    Serial.printf("[sos] valid alert %08X from node %u (cat=%u, people=%u)\n",
+                  p.msg_id, p.origin, p.category, p.people);
+    triggerSosAlert(true);  // visual red SOS flash + 3-beep buzzer, once per unique msg_id
   }
 
   // A retry of something the backend already saved: our ACK was lost, resend it now.
@@ -247,20 +298,26 @@ static void handleRx(RxItem &item) {
 
   static uint8_t payload[BK_MAX_PAYLOAD];
   size_t len = bkEncode(p, payload);
-  if (!len) return;
+  if (!len) {
+    if (p.type == PKT_REPORT) buzzerTrigger(BUZZER_FORWARD_FAILED);
+    return;
+  }
   uint32_t trackId = p.type == PKT_HEARTBEAT ? 0 : p.msg_id;  // skip re-queuing retries
   if (queueForBackend(payload, len, trackId))
     Serial.printf("[ble] queued %s %08X (%u waiting)\n", typeName(p.type), p.msg_id, backendQueueDepth());
-  else
+  else {
     Serial.printf("[ble] queue full, dropped %08X (node will retry)\n", p.msg_id);
+    if (p.type == PKT_REPORT) buzzerTrigger(BUZZER_FORWARD_FAILED);
+  }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.printf("\n[boot] net0 gateway %d\n", NODE_ID);
-  initIndicators(false);
+  initIndicators(true);      // gateway buzzer enabled (disabled with ENABLE_BUZZER=0/PIN_BUZZER=-1)
   initRadio(nullptr, true);  // modem sleep required alongside Bluetooth
+  setBleSendResultCallback(onBleSendResult);
   setupBluetooth();
   // Wi-Fi (ESP-NOW) and Bluetooth share one radio. By default Bluetooth gets a big
   // share and mesh packets arriving during its turn are lost. Our BLE frames are
@@ -270,6 +327,8 @@ void setup() {
 }
 
 void loop() {
+  updateBluetooth();
+
   RxItem item;
   while (xQueueReceive(rxQueue, &item, 0) == pdTRUE) handleRx(item);
 

@@ -15,10 +15,10 @@ from schemas.ai import (
     PromptOut,
     PromptUpdate,
 )
-from ai.agent import build_brief, build_plan, ensure_report_ai, send_check_in
+from ai.agent import _network, build_brief, build_plan, ensure_report_ai, send_check_in
 from ai.cluster import load_clusters
 from ai.dispatcher import board_status, next_action
-from ai.llm import gemini_configured
+from ai.local_intelligence import build_local_brief, triage_packet
 from schemas.agent import (
     AgentBriefOut,
     AgentRunIn,
@@ -31,6 +31,13 @@ from schemas.agent import (
 )
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
+
+
+def _plan_status(plan) -> str:
+    """Only Gemini-produced plans report status ok; local rules are fallback."""
+    if plan is None or getattr(plan, "source", "gemini") != "gemini":
+        return "fallback"
+    return "ok"
 
 
 @router.post("/process", response_model=ProcessResultOut)
@@ -135,7 +142,7 @@ def run_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
         plan=plan,
         brief=brief,
         processed_reports=db.query(Report).filter(Report.resolved.is_(False)).count(),
-        status="ok" if gemini_configured() and plan is not None else "fallback",
+        status=_plan_status(plan),
     )
 
 
@@ -151,7 +158,64 @@ def get_rescue_plan(report_id: int, db: Session = Depends(get_db)):
         plan=plan,
         brief=build_brief(db),
         processed_reports=db.query(Report).filter(Report.resolved.is_(False)).count(),
-        status="ok" if gemini_configured() and plan is not None else "fallback",
+        status=_plan_status(plan),
+    )
+
+
+@router.post("/local/triage", response_model=ProcessResultOut)
+def local_triage(payload: ProcessPacketIn):
+    """Deterministic rule triage for offline/no-Gemini use. Never persists."""
+    triage = triage_packet(
+        payload.model_dump(exclude={"prompt_name", "include_prompt", "persist"})
+    )
+    return ProcessResultOut(
+        ai_summary=triage.summary,
+        ai_priority=triage.priority,
+        ai_category=triage.category,
+        ai_responders=triage.responders,
+        status="local",
+        prompt_name="local_rules",
+    )
+
+
+@router.get("/local/brief", response_model=AgentBriefOut)
+def get_local_brief(db: Session = Depends(get_db)):
+    groups = load_clusters(db)
+    reports = (
+        db.query(Report)
+        .filter(Report.resolved.is_(False))
+        .order_by(Report.created_at.desc())
+        .all()
+    )
+    return build_local_brief(reports, groups, _network(db))
+
+
+@router.get("/local/rescue-plan/{report_id}", response_model=AgentRunOut)
+def get_local_rescue_plan(report_id: int, db: Session = Depends(get_db)):
+    plan = build_plan(db, report_id, ensure_ai=False, force_local=True)
+    brief = build_brief(db, ensure_ai=False, force_local=True)
+    return AgentRunOut(
+        plan=plan,
+        brief=brief,
+        processed_reports=db.query(Report).filter(Report.resolved.is_(False)).count(),
+        status="fallback",
+    )
+
+
+@router.post("/local/agent/run", response_model=AgentRunOut)
+def run_local_agent(payload: AgentRunIn, db: Session = Depends(get_db)):
+    plan = build_plan(
+        db,
+        payload.report_id,
+        ensure_ai=False,
+        force_local=True,
+    )
+    brief = build_brief(db, ensure_ai=False, force_local=True)
+    return AgentRunOut(
+        plan=plan,
+        brief=brief,
+        processed_reports=db.query(Report).filter(Report.resolved.is_(False)).count(),
+        status="fallback",
     )
 
 

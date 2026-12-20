@@ -3,6 +3,31 @@
 // retries until the gateway ACKs, we poll /status. 3. Chat: poll /messages, reply via /reply.
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// CLAMOR MESH Lantern integration. Single source of truth for the separate
+// Lantern service link; it opens in a new tab and SOS never depends on it.
+const LANTERN_CONFIG = Object.freeze({
+  name: "Lantern",
+  description: "Offline voice calls, video calls and chat.",
+  url: "https://192.168.4.3:8443",
+});
+
+(function initLanternLink() {
+  const link = $("lantern-link");
+  if (!link) return;
+  link.href = LANTERN_CONFIG.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = `${LANTERN_CONFIG.name} (opens in a new tab)`;
+  link.setAttribute(
+    "aria-label",
+    `${LANTERN_CONFIG.name}: ${LANTERN_CONFIG.description} (opens in a new tab)`,
+  );
+  const name = link.querySelector("[data-lantern-name]");
+  if (name) name.textContent = LANTERN_CONFIG.name;
+  const description = link.querySelector("[data-lantern-description]");
+  if (description) description.textContent = LANTERN_CONFIG.description;
+})();
 const ls = (k, v) => {
   try {
     return v === undefined
@@ -17,7 +42,9 @@ const ls = (k, v) => {
 // chunked ESP-NOW transfer.
 const apiBase = (() => {
   const q =
-    new URLSearchParams(location.search).get("api") || ls("net0_api_base") || "";
+    new URLSearchParams(location.search).get("api") ||
+    ls("net0_api_base") ||
+    "";
   const base = q.replace(/\/+$/, "");
   if (base) ls("net0_api_base", base);
   return base;
@@ -386,7 +413,7 @@ function renderChat() {
       const voiceId = parseInt(m.voice_id, 16);
       let httpSrc = "";
       if (apiBase && voiceId) {
-        httpSrc = `${apiBase}/api/messages/${voiceId}/audio`;
+        httpSrc = `${apiBase}/api/messages/${voiceId}/audio?user_id=${userId}`;
       }
       player.src = httpSrc || nodeSrc;
       let stage = 0; // 0 = trying HTTP, 1 = trying node file, 2 = unavailable
@@ -471,127 +498,531 @@ $("chat-send").addEventListener("click", async () => {
 });
 
 // ---------- streamed voice messages ----------
-// The browser keeps a preview blob; each mesh chunk is at most 240 bytes and
-// is posted only after the preceding chunk has reached the gateway. The ESP32
-// therefore never retains an entire recording in RAM.
+// The browser records with MediaRecorder, previews locally, and uploads the
+// raw audio body directly when the FastAPI portal is reachable. Otherwise the
+// recording falls back to the node's bounded ESP-NOW chunks (255 x 240 B).
 const VOICE_CHUNK = 240;
 const VOICE_MAX_BYTES = 255 * VOICE_CHUNK;
+const VOICE_AUDIO_TYPES = new Set([
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/x-wav",
+]);
+// Ordered by backend support and browser/Android Chrome compatibility.
+const VOICE_MIME_CANDIDATES = [
+  "audio/webm;codecs=opus",
+  "audio/ogg;codecs=opus",
+  "audio/webm",
+  "audio/mp4;codecs=mp4a.40.2",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/mpeg",
+  "audio/wav",
+];
+
 let voiceRecorder = null;
+let voiceStream = null;
 let voiceChunks = [];
 let voiceStarted = 0;
 let voiceDurationMs = 0;
 let voiceBlob = null;
 let voiceUrl = null;
+let voiceTimer = null;
+let voiceStarting = false;
+let voiceStopping = false;
+let voiceRecordingActive = false;
+let voiceUploading = false;
+let voiceActionId = 0;
+let voiceXhr = null;
+let voiceMeshAbort = null;
 
-async function uploadVoiceDirect(blob, durationMs) {
-  const params = new URLSearchParams({
-    user_id: String(userId),
-    direction: "uplink",
-    sender: ls("net0_name") || "Civilian",
-    reply_to: String(parseInt(reportId, 16) || 0),
-    duration_ms: String(Math.max(0, Math.round(durationMs))),
-    transport: "http",
-  });
-  const res = await fetch(`${apiBase}/api/messages/voice?${params}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": blob.type || "audio/webm",
-      Accept: "application/json",
-    },
-    body: blob,
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.detail || `Upload failed (${res.status})`);
+function audioBaseType(type) {
+  return String(type || "").split(";")[0].trim().toLowerCase();
+}
+
+function pickVoiceMimeType() {
+  if (typeof MediaRecorder === "undefined") return "";
+  if (typeof MediaRecorder.isTypeSupported !== "function") return "";
+  for (const candidate of VOICE_MIME_CANDIDATES) {
+    try {
+      if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+    } catch (e) {}
   }
-  return res.json();
+  return "";
 }
 
-function voiceStatus(text) {
-  $("voice-status").textContent = text;
+function formatVoiceElapsed(ms) {
+  const whole = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(whole / 60);
+  return `${minutes}:${String(whole % 60).padStart(2, "0")}`;
 }
-function resetVoice() {
-  if (voiceUrl) URL.revokeObjectURL(voiceUrl);
+
+function voiceCaptureError(err) {
+  const name = err && err.name;
+  if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError")
+    return "Microphone permission was denied. Allow microphone access for this page, then try again.";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError")
+    return "No microphone was found on this device.";
+  if (name === "NotReadableError" || name === "TrackStartError")
+    return "The microphone is busy or could not be opened. Close other recording apps and try again.";
+  if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError")
+    return "This microphone does not meet the recording requirements.";
+  if (name === "AbortError") return "Microphone access was interrupted. Try again.";
+  const detail = err && err.message ? `: ${err.message}` : "";
+  return `Could not start recording${detail || ". Try again."}`;
+}
+
+function clearVoiceTimer() {
+  if (voiceTimer) {
+    clearInterval(voiceTimer);
+    voiceTimer = null;
+  }
+}
+
+function releaseVoiceStream() {
+  if (voiceStream) {
+    const stream = voiceStream;
+    voiceStream = null;
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch (e) {}
+    });
+  }
+}
+
+function setVoiceProgress(value) {
+  const bar = $("voice-progress");
+  if (value == null) {
+    bar.hidden = true;
+    bar.value = 0;
+    return;
+  }
+  bar.hidden = false;
+  if (value === "indeterminate") {
+    bar.removeAttribute("value");
+  } else {
+    bar.max = 100;
+    bar.value = Math.max(0, Math.min(100, Number(value) || 0));
+  }
+}
+
+function voiceStatus(text, tone = "") {
+  const status = $("voice-status");
+  const box = $("voice-box");
+  status.textContent = text || "";
+  status.className = `note voice-status${tone ? ` ${tone}` : ""}`;
+  $("voice-dot").hidden = tone !== "recording";
+  if (text) box.hidden = false;
+  else if (
+    !$("voice-preview").hidden ||
+    !$("voice-send").hidden ||
+    !$("voice-stop").hidden ||
+    !$("voice-cancel").hidden ||
+    !$("voice-progress").hidden
+  )
+    box.hidden = false;
+  else box.hidden = true;
+}
+
+function syncVoiceControls() {
+  const record = $("voice-record");
+  const stop = $("voice-stop");
+  const cancel = $("voice-cancel");
+  const send = $("voice-send");
+  const preview = $("voice-preview");
+  const recording = Boolean(
+    voiceRecorder && voiceRecorder.state !== "inactive",
+  );
+  const hasVoice = Boolean(voiceBlob && voiceBlob.size);
+  record.disabled = voiceStarting || voiceUploading || recording;
+  record.classList.toggle("recording", recording);
+  record.setAttribute(
+    "aria-label",
+    recording ? "Recording voice message" : "Record voice message",
+  );
+  record.title = recording ? "Recording voice message..." : "Record voice message";
+  stop.hidden = !recording;
+  stop.disabled = !recording || voiceStopping || voiceUploading;
+  stop.textContent = voiceStopping ? "STOPPING..." : "STOP RECORDING";
+  cancel.hidden = !(recording || hasVoice || voiceUploading || voiceStarting);
+  cancel.disabled = false;
+  cancel.textContent =
+    hasVoice && !recording && !voiceUploading ? "DISCARD" : "CANCEL";
+  send.hidden = !hasVoice || recording;
+  send.disabled = !hasVoice || recording || voiceUploading;
+  send.textContent = voiceUploading ? "SENDING..." : "SEND VOICE";
+  preview.hidden = !hasVoice || !voiceUrl;
+  if (!preview.hidden) preview.controls = true;
+}
+
+function resetVoiceState({ keepStatus = false } = {}) {
+  clearVoiceTimer();
+  voiceStarting = false;
+  voiceStopping = false;
+  voiceRecordingActive = false;
+  voiceChunks = [];
+  voiceStarted = 0;
+  voiceDurationMs = 0;
+  voiceBlob = null;
+  releaseVoiceStream();
+  const preview = $("voice-preview");
+  try {
+    preview.pause();
+  } catch (e) {}
+  preview.removeAttribute("src");
+  try {
+    preview.load();
+  } catch (e) {}
+  if (voiceUrl) {
+    URL.revokeObjectURL(voiceUrl);
+    voiceUrl = null;
+  }
+  setVoiceProgress(null);
+  if (!keepStatus) voiceStatus("", "");
+  syncVoiceControls();
+  if (!keepStatus) voiceStatus("", "");
+}
+
+function updateVoiceRecordingStatus() {
+  if (!voiceRecordingActive || voiceStopping || voiceUploading) return;
+  const elapsed = Math.max(0, Date.now() - voiceStarted);
+  voiceStatus(`Recording... ${formatVoiceElapsed(elapsed)}`, "recording");
+}
+
+async function startVoiceRecording() {
+  if (voiceUploading || voiceStarting || voiceRecordingActive) return;
+  if (!window.isSecureContext) {
+    voiceStatus(
+      `Voice recording needs the secure page: open https://192.168.4.1/?id=${userId}`,
+      "error",
+    );
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === "undefined") {
+    voiceStatus(
+      "Voice recording is not supported by this browser. Open this page in Chrome or Safari over HTTPS.",
+      "error",
+    );
+    return;
+  }
+  const actionId = ++voiceActionId;
   voiceRecorder = null;
+  resetVoiceState({ keepStatus: true });
+  voiceStarting = true;
+  voiceStatus("Requesting microphone permission...", "busy");
+  setVoiceProgress("indeterminate");
+  syncVoiceControls();
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    if (actionId !== voiceActionId) return;
+    voiceStarting = false;
+    setVoiceProgress(null);
+    voiceStatus(voiceCaptureError(err), "error");
+    syncVoiceControls();
+    return;
+  }
+  if (actionId !== voiceActionId) {
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch (e) {}
+    });
+    return;
+  }
+  voiceStream = stream;
+
+  const chosenType = pickVoiceMimeType();
+  const options = { audioBitsPerSecond: 24000 };
+  if (chosenType) options.mimeType = chosenType;
+  let rec;
+  try {
+    try {
+      rec = new MediaRecorder(stream, options);
+    } catch (err) {
+      if (!chosenType) throw err;
+      rec = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
+    }
+  } catch (err) {
+    releaseVoiceStream();
+    if (actionId !== voiceActionId) return;
+    voiceStarting = false;
+    setVoiceProgress(null);
+    voiceStatus(
+      `Could not start the microphone recorder: ${voiceCaptureError(err)}`,
+      "error",
+    );
+    syncVoiceControls();
+    return;
+  }
+
+  voiceRecorder = rec;
   voiceChunks = [];
   voiceDurationMs = 0;
   voiceBlob = null;
-  voiceUrl = null;
-  $("voice-preview").removeAttribute("src");
-  $("voice-preview").hidden = true;
-  $("voice-send").hidden = true;
-  $("voice-stop").hidden = true;
-  $("voice-cancel").hidden = true;
-  $("voice-record").hidden = false;
+  voiceStarted = Date.now();
+  voiceStarting = false;
+  voiceStopping = false;
+  voiceRecordingActive = true;
+  setVoiceProgress(null);
+
+  rec.ondataavailable = (event) => {
+    if (event.data && event.data.size) voiceChunks.push(event.data);
+  };
+  rec.onerror = (event) => {
+    if (voiceRecorder !== rec) return;
+    const error = (event && event.error) || new Error("Recorder error");
+    voiceActionId++;
+    voiceRecorder = null;
+    voiceRecordingActive = false;
+    voiceStarting = false;
+    voiceStopping = false;
+    clearVoiceTimer();
+    releaseVoiceStream();
+    resetVoiceState({ keepStatus: true });
+    voiceStatus(`Recording failed: ${voiceCaptureError(error)}`, "error");
+    syncVoiceControls();
+  };
+  rec.onstop = () => {
+    const isCurrent = actionId === voiceActionId && voiceRecorder === rec;
+    releaseVoiceStream();
+    clearVoiceTimer();
+    if (!isCurrent) return;
+    voiceRecorder = null;
+    voiceRecordingActive = false;
+    voiceStopping = false;
+    const durationMs = Math.max(0, Date.now() - voiceStarted);
+    const rawChunks = voiceChunks;
+    voiceChunks = [];
+    const recordedType =
+      audioBaseType(rec.mimeType) || audioBaseType(chosenType);
+    if (recordedType && !VOICE_AUDIO_TYPES.has(recordedType)) {
+      resetVoiceState({ keepStatus: true });
+      voiceStatus(
+        `This browser recorded ${recordedType}, which the portal does not accept. Try Chrome or Safari.`,
+        "error",
+      );
+      syncVoiceControls();
+      return;
+    }
+    const blob = new Blob(rawChunks, {
+      type: recordedType || audioBaseType(chosenType) || "audio/webm",
+    });
+    if (!blob.size) {
+      resetVoiceState({ keepStatus: true });
+      voiceStatus(
+        "No audio was captured. Hold the phone near your mouth and try again.",
+        "error",
+      );
+      syncVoiceControls();
+      return;
+    }
+    voiceBlob = blob;
+    voiceDurationMs = durationMs;
+    voiceUrl = URL.createObjectURL(blob);
+    $("voice-preview").src = voiceUrl;
+    setVoiceProgress(null);
+    syncVoiceControls();
+    voiceStatus(
+      `Recording ready (${formatVoiceElapsed(durationMs)}, ${Math.max(1, Math.ceil(blob.size / 1024))} KB). Preview it, then send.`,
+      "ok",
+    );
+  };
+
+  try {
+    // A timeslice keeps chunks flowing on Android Chrome and still flushes the
+    // final chunk when stop() is called.
+    rec.start(1000);
+  } catch (err) {
+    voiceActionId++;
+    voiceRecorder = null;
+    voiceRecordingActive = false;
+    voiceStarting = false;
+    clearVoiceTimer();
+    releaseVoiceStream();
+    resetVoiceState({ keepStatus: true });
+    voiceStatus(`Could not start recording: ${voiceCaptureError(err)}`, "error");
+    syncVoiceControls();
+    return;
+  }
+  syncVoiceControls();
+  updateVoiceRecordingStatus();
+  voiceTimer = setInterval(updateVoiceRecordingStatus, 250);
 }
 
-$("voice-record").addEventListener("click", async () => {
-  if (!window.isSecureContext) {
-    return voiceStatus(
-      `Voice recording needs the secure page: open https://192.168.4.1/?id=${userId}`,
-    );
-  }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return voiceStatus("Voice recording is not supported in this browser.");
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const type = [
-      "audio/webm;codecs=opus",
-      "audio/ogg;codecs=opus",
-      "audio/mp4",
-    ].find(MediaRecorder.isTypeSupported);
-    // 24 kbps Opus keeps six seconds around 18 KB so the chunked ESP-NOW
-    // offline fallback (255 × 240 B) works without lowering clip length.
-    const rec = new MediaRecorder(stream, {
-      audioBitsPerSecond: 24000,
-      ...(type ? { mimeType: type } : {}),
-    });
-    voiceRecorder = rec;
-    voiceChunks = [];
-    voiceStarted = Date.now();
-    voiceStatus("Recording…");
-    rec.ondataavailable = (e) => {
-      if (e.data.size) voiceChunks.push(e.data);
-    };
-    rec.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop());
-      if (voiceRecorder !== rec) return; // cancelled while stopping
-      voiceDurationMs = Math.max(0, Date.now() - voiceStarted);
-      voiceBlob = new Blob(voiceChunks, { type: rec.mimeType || "audio/webm" });
-      if (!voiceBlob.size) return resetVoice();
-      voiceUrl = URL.createObjectURL(voiceBlob);
-      $("voice-preview").src = voiceUrl;
-      $("voice-preview").hidden = false;
-      $("voice-send").hidden = false;
-      $("voice-stop").hidden = true;
-      $("voice-cancel").hidden = false;
-      $("voice-record").hidden = true;
-      voiceStatus(`Preview ready (${Math.ceil(voiceBlob.size / 1024)} KB).`);
-    };
-    rec.start();
-    $("voice-record").hidden = true;
-    $("voice-stop").hidden = false;
-    $("voice-cancel").hidden = false;
-  } catch (e) {
-    voiceStatus("Microphone access was not granted.");
-  }
-});
-$("voice-stop").addEventListener("click", () => {
-  if (voiceRecorder?.state === "recording") voiceRecorder.stop();
-});
-$("voice-cancel").addEventListener("click", () => {
+function stopVoiceRecording() {
   const rec = voiceRecorder;
-  voiceRecorder = null; // makes a pending onstop discard the recording
-  voiceChunks = [];
-  if (rec?.state === "recording") rec.stop();
-  resetVoice();
-  voiceStatus("Voice recording cancelled.");
-});
+  if (!rec || rec.state === "inactive" || voiceStopping) return;
+  voiceStopping = true;
+  clearVoiceTimer();
+  voiceStatus(
+    `Finishing recording... ${formatVoiceElapsed(Date.now() - voiceStarted)}`,
+    "busy",
+  );
+  syncVoiceControls();
+  try {
+    rec.stop();
+  } catch (err) {
+    voiceActionId++;
+    voiceRecorder = null;
+    voiceRecordingActive = false;
+    voiceStopping = false;
+    releaseVoiceStream();
+    resetVoiceState({ keepStatus: true });
+    voiceStatus(`Could not stop recording: ${voiceCaptureError(err)}`, "error");
+    syncVoiceControls();
+  }
+}
 
-async function waitForAudioDelivery(msgId) {
+function cancelVoiceAction() {
+  const wasUploading = voiceUploading;
+  const wasRecording = voiceRecordingActive || Boolean(voiceRecorder);
+  voiceActionId++;
+  clearVoiceTimer();
+  if (voiceXhr) {
+    try {
+      voiceXhr.abort();
+    } catch (e) {}
+    voiceXhr = null;
+  }
+  if (voiceMeshAbort) {
+    try {
+      voiceMeshAbort.abort();
+    } catch (e) {}
+    voiceMeshAbort = null;
+  }
+  const rec = voiceRecorder;
+  voiceRecorder = null;
+  voiceUploading = false;
+  voiceRecordingActive = false;
+  voiceStarting = false;
+  voiceStopping = false;
+  voiceChunks = [];
+  releaseVoiceStream();
+  if (rec && rec.state !== "inactive") {
+    try {
+      rec.stop();
+    } catch (e) {}
+  }
+  resetVoiceState({ keepStatus: true });
+  setVoiceProgress(null);
+  voiceStatus(
+    wasRecording
+      ? "Voice recording cancelled."
+      : wasUploading
+        ? "Voice upload cancelled."
+        : "Voice message discarded.",
+    "",
+  );
+  syncVoiceControls();
+}
+
+function parseUploadError(status, text) {
+  if (text) {
+    try {
+      const body = JSON.parse(text);
+      if (typeof body?.detail === "string" && body.detail.trim()) return body.detail.trim();
+      if (Array.isArray(body?.detail)) {
+        const message = body.detail
+          .map((item) => item?.msg || item?.detail || "")
+          .filter(Boolean)
+          .join("; ");
+        if (message) return message;
+      }
+    } catch (e) {}
+    const trimmed = String(text).trim();
+    if (trimmed && trimmed.length <= 240) return trimmed;
+  }
+  return `Upload failed (HTTP ${status})`;
+}
+
+function uploadVoiceDirect(blob, durationMs, onProgress) {
+  return new Promise((resolve, reject) => {
+    const params = new URLSearchParams({
+      user_id: String(userId),
+      direction: "uplink",
+      sender: ls("net0_name") || "Civilian",
+      reply_to: String(parseInt(reportId, 16) || 0),
+      duration_ms: String(Math.max(0, Math.round(durationMs))),
+      transport: "http",
+    });
+    const xhr = new XMLHttpRequest();
+    voiceXhr = xhr;
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      if (voiceXhr === xhr) voiceXhr = null;
+      callback(value);
+    };
+    xhr.open("POST", `${apiBase}/api/messages/voice?${params.toString()}`, true);
+    xhr.setRequestHeader("Content-Type", blob.type || "audio/webm");
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0)
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      else onProgress(null);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        let data = null;
+        try {
+          data = JSON.parse(xhr.responseText || "{}");
+        } catch (e) {}
+        if (
+          !data ||
+          typeof data.id !== "number" ||
+          !data.audio ||
+          data.audio.size_bytes !== blob.size
+        ) {
+          const error = new Error("The portal did not confirm the voice upload.");
+          error.isHttpError = true;
+          finish(reject, error);
+          return;
+        }
+        onProgress(100);
+        finish(resolve, data);
+        return;
+      }
+      const error = new Error(parseUploadError(xhr.status, xhr.responseText));
+      error.status = xhr.status;
+      error.isHttpError = true;
+      finish(reject, error);
+    };
+    xhr.onerror = () => {
+      const error = new Error("Could not reach the portal server.");
+      error.isNetworkError = true;
+      finish(reject, error);
+    };
+    xhr.ontimeout = () => {
+      const error = new Error("The voice upload timed out.");
+      error.isNetworkError = true;
+      finish(reject, error);
+    };
+    xhr.onabort = () => {
+      const error = new Error("Voice upload cancelled.");
+      error.isAbort = true;
+      finish(reject, error);
+    };
+    try {
+      xhr.send(blob);
+    } catch (err) {
+      finish(reject, err);
+    }
+  });
+}
+
+async function waitForAudioDelivery(msgId, actionId) {
   for (let tries = 0; tries < 80; tries++) {
+    if (actionId !== voiceActionId) return false;
     await sleep(250);
+    if (actionId !== voiceActionId) return false;
     try {
       const status = await (await fetch(`/status?id=${msgId}`)).json();
       if (status.delivered) return true;
@@ -600,74 +1031,163 @@ async function waitForAudioDelivery(msgId) {
   return false;
 }
 
-$("voice-send").addEventListener("click", async () => {
-  if (!voiceBlob) return;
+async function uploadVoice() {
+  if (voiceUploading || !voiceBlob || !voiceBlob.size) return;
   const blob = voiceBlob;
-  const durationMs = voiceDurationMs || Math.max(0, Date.now() - voiceStarted);
+  const durationMs =
+    voiceDurationMs || Math.max(0, Date.now() - (voiceStarted || Date.now()));
   const duration = Math.ceil(durationMs / 1000);
-  $("voice-send").disabled = true;
+  const actionId = ++voiceActionId;
+  voiceUploading = true;
+  syncVoiceControls();
+  setVoiceProgress(0);
+  voiceStatus("Preparing voice upload...", "busy");
   try {
     // Primary path: upload directly to FastAPI when the laptop is reachable.
     if (apiBase) {
-      voiceStatus("Uploading voice to the portal server…");
+      voiceStatus("Uploading voice to the portal server...", "busy");
+      setVoiceProgress(0);
       try {
-        await uploadVoiceDirect(blob, durationMs);
-        resetVoice();
-        voiceStatus("Voice message delivered to responders.");
+        await uploadVoiceDirect(blob, durationMs, (percent) => {
+          if (actionId !== voiceActionId) return;
+          if (percent == null) {
+            setVoiceProgress("indeterminate");
+            voiceStatus("Uploading voice to the portal server...", "busy");
+          } else if (percent < 100) {
+            setVoiceProgress(percent);
+            voiceStatus(
+              `Uploading voice to the portal server... ${percent}%`,
+              "busy",
+            );
+          } else {
+            setVoiceProgress(100);
+            voiceStatus(
+              "Upload complete; waiting for portal confirmation...",
+              "busy",
+            );
+          }
+        });
+        if (actionId !== voiceActionId) return;
+        resetVoiceState({ keepStatus: true });
+        voiceUploading = false;
+        syncVoiceControls();
+        voiceStatus("Voice message uploaded to the portal for responders.", "ok");
         await pollChat();
         return;
       } catch (directError) {
+        if (actionId !== voiceActionId || directError?.isAbort) return;
+        // A reachable server rejecting the recording is a real error, not a
+        // reason to re-send it through the mesh.
+        if (directError?.isHttpError) throw directError;
         voiceStatus(
-          "Portal server unreachable; using the emergency mesh fallback…",
+          "Portal server unreachable; trying the emergency mesh fallback...",
+          "busy",
         );
       }
     }
-    // Offline fallback: compressed chunks through the node over ESP-NOW.
-    if (blob.size > VOICE_MAX_BYTES)
+
+    // Offline fallback: compressed chunks through the node over ESP-Now.
+    if (blob.size > VOICE_MAX_BYTES) {
       throw new Error(
-        "Recording is too long for the emergency mesh. Record a shorter message.",
+        apiBase
+          ? "The portal server could not be reached, and this recording is too long for the emergency mesh. Record a shorter message."
+          : `Recording is too long for the emergency mesh (max ${Math.floor(VOICE_MAX_BYTES / 1024)} KB). Record a shorter message or connect to the portal server.`,
       );
-    const codec = blob.type.startsWith("audio/ogg")
-      ? 2
-      : blob.type.startsWith("audio/mp4")
-        ? 3
-        : 1;
+    }
+    const baseType = audioBaseType(blob.type);
+    const codec = baseType === "audio/ogg" ? 2 : baseType === "audio/mp4" ? 3 : 1;
     const chunks = Math.ceil(blob.size / VOICE_CHUNK);
-    const meta = await (
-      await fetch("/voice/start", {
-        method: "POST",
-        body: new URLSearchParams({
-          id: userId,
-          reply_to: reportId || "0",
-          codec,
-          chunks,
-          duration_s: duration,
-        }),
-      })
-    ).json();
-    if (!meta.voice_id)
-      throw new Error(meta.error || "Unable to start voice message");
+    voiceMeshAbort = new AbortController();
+    const signal = voiceMeshAbort.signal;
+    voiceStatus("Starting emergency mesh voice transfer...", "busy");
+    setVoiceProgress(0);
+    const metaRes = await fetch("/voice/start", {
+      method: "POST",
+      body: new URLSearchParams({
+        id: userId,
+        reply_to: reportId || "0",
+        codec,
+        chunks,
+        duration_s: duration,
+      }),
+      signal,
+    });
+    const meta = await metaRes.json().catch(() => ({}));
+    if (!metaRes.ok || !meta.voice_id)
+      throw new Error(meta.error || "Unable to start voice message on the node");
     for (let i = 0; i < chunks; i++) {
-      voiceStatus(`Sending voice part ${i + 1} of ${chunks}…`);
+      if (actionId !== voiceActionId) return;
+      voiceStatus(
+        `Sending voice part ${i + 1} of ${chunks} through the emergency mesh...`,
+        "busy",
+      );
+      setVoiceProgress(Math.round((i / chunks) * 100));
       const part = blob.slice(i * VOICE_CHUNK, (i + 1) * VOICE_CHUNK);
       const response = await fetch(
         `/voice/chunk?id=${userId}&voice_id=${meta.voice_id}&index=${i}`,
-        { method: "POST", body: part },
+        { method: "POST", body: part, signal },
       );
-      const result = await response.json();
-      if (
-        !response.ok ||
-        !result.msg_id ||
-        !(await waitForAudioDelivery(result.msg_id))
-      )
-        throw new Error("Voice delivery was not confirmed");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.msg_id)
+        throw new Error(result.error || "Voice part was rejected by the node");
+      if (!(await waitForAudioDelivery(result.msg_id, actionId)))
+        throw new Error(
+          "Voice delivery was not confirmed by the gateway. Try again when the mesh is ready.",
+        );
+      if (actionId !== voiceActionId) return;
+      setVoiceProgress(Math.round(((i + 1) / chunks) * 100));
     }
-    resetVoice();
-    voiceStatus("Voice message delivered to responders.");
+    if (actionId !== voiceActionId) return;
+    resetVoiceState({ keepStatus: true });
+    voiceUploading = false;
+    syncVoiceControls();
+    voiceStatus(
+      "Voice message delivered to responders through the emergency mesh.",
+      "ok",
+    );
     await pollChat();
   } catch (e) {
-    voiceStatus(`Could not send voice: ${e.message || "try again"}`);
+    if (actionId !== voiceActionId || e?.name === "AbortError" || e?.isAbort)
+      return;
+    setVoiceProgress(null);
+    voiceStatus(`Could not send voice: ${e?.message || "please try again."}`, "error");
   } finally {
-    $("voice-send").disabled = false;
+    if (actionId === voiceActionId) {
+      voiceUploading = false;
+      voiceXhr = null;
+      voiceMeshAbort = null;
+      setVoiceProgress(null);
+      syncVoiceControls();
+    }
+  }
+}
+
+$("voice-record").addEventListener("click", () => {
+  void startVoiceRecording();
+});
+$("voice-stop").addEventListener("click", stopVoiceRecording);
+$("voice-cancel").addEventListener("click", cancelVoiceAction);
+$("voice-send").addEventListener("click", () => {
+  void uploadVoice();
+});
+window.addEventListener("pagehide", () => {
+  voiceActionId++;
+  clearVoiceTimer();
+  if (voiceXhr) {
+    try {
+      voiceXhr.abort();
+    } catch (e) {}
+    voiceXhr = null;
+  }
+  if (voiceMeshAbort) {
+    try {
+      voiceMeshAbort.abort();
+    } catch (e) {}
+    voiceMeshAbort = null;
+  }
+  releaseVoiceStream();
+  if (voiceUrl) {
+    URL.revokeObjectURL(voiceUrl);
+    voiceUrl = null;
   }
 });
