@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from auth import Principal, require_admin, require_operator
 from database import get_db
 from models.emergency import Dispatch, EmergencyFacility
 from models.report import Report
@@ -92,6 +93,7 @@ def _raise(exc: service.OfflineResponderError) -> None:
 @router.get("/facilities", response_model=list[FacilityOut])
 def list_facilities(
     category: Optional[str] = Query(None),
+    _principal: Principal = Depends(require_operator),
     db: Session = Depends(get_db),
 ):
     if category is not None and category not in service.FACILITY_CATEGORIES:
@@ -118,7 +120,11 @@ def list_facilities(
 
 
 @router.get("/reports/{report_id}/nearest-responders", response_model=NearestRespondersResponse)
-def find_nearest_responders(report_id: int, db: Session = Depends(get_db)):
+def find_nearest_responders(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     report = _get_report(db, report_id)
     try:
         required, candidates = service.nearest_facilities(db, report)
@@ -161,6 +167,7 @@ def find_nearest_responders(report_id: int, db: Session = Depends(get_db)):
 def create_dispatch(
     report_id: int,
     payload: DispatchCreate,
+    _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id)
@@ -172,7 +179,11 @@ def create_dispatch(
 
 
 @router.get("/reports/{report_id}/dispatches", response_model=list[DispatchOut])
-def list_dispatches(report_id: int, db: Session = Depends(get_db)):
+def list_dispatches(
+    report_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     report = _get_report(db, report_id)
     rows = service.list_dispatches(db, report)
     return [_dispatch_out(row) for row in rows]
@@ -182,6 +193,7 @@ def list_dispatches(report_id: int, db: Session = Depends(get_db)):
 def update_dispatch(
     dispatch_id: int,
     payload: DispatchStatusUpdate,
+    _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     dispatch = db.get(Dispatch, dispatch_id)

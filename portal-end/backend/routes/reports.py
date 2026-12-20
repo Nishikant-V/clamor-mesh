@@ -5,11 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from auth import Principal, ROLE_CIVILIAN, get_current_principal, is_operator, require_admin, require_operator
 from database import get_db
+from models.emergency import Dispatch
 from models.report import Report
+from models.responder import Assignment, Responder
 from models.user import upsert_user
 from packets.serial_schema import priority_from_category
 from schemas.report import ReportDetail, ReportList
+from services import responder_assignment as assignment_service
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -64,8 +68,13 @@ def list_reports(
     status: Optional[str] = Query(None),
     sort: str = Query("created_at"),
     limit: int = Query(100, ge=1, le=500),
+    principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
+    if not is_operator(principal):
+        if user_id is not None and user_id != principal.user_id:
+            raise HTTPException(status_code=403, detail="You can only view your own reports")
+        user_id = principal.user_id
     if sort == "priority":
         q = db.query(Report).order_by(Report.priority.asc(), Report.created_at.asc())
     else:
@@ -79,19 +88,45 @@ def list_reports(
 
 
 @router.get("/{report_id}", response_model=ReportDetail)
-def get_report(report_id: int, db: Session = Depends(get_db)):
+def get_report(
+    report_id: int,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
     # report_id is primary key `id`, fallback to msg_id search for convenience
     report = db.get(Report, report_id)
     if not report:
         # try msg_id lookup
         report = db.query(Report).filter(Report.msg_id == report_id).first()
-    if not report:
+    if not report or (not is_operator(principal) and report.user_id != principal.user_id):
         raise HTTPException(status_code=404, detail="Report not found")
     return report
 
 
 @router.post("", response_model=ReportDetail, status_code=201)
-def create_report(payload: ReportCreate, db: Session = Depends(get_db)):
+def create_report(
+    payload: ReportCreate,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
+    if not is_operator(principal) and payload.user_id != principal.user_id:
+        raise HTTPException(status_code=403, detail="You can only create reports for your own user")
+    if principal.role == ROLE_CIVILIAN:
+        if (
+            payload.ai_priority is not None
+            or payload.ai_category is not None
+            or payload.ai_summary is not None
+            or payload.ai_responders is not None
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot set AI/dispatch triage fields on a report",
+            )
+        if payload.status.lower() not in {"received", "pending"}:
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot set dispatch/resolved status when creating a report",
+            )
     # dedup on msg_id
     existing = db.query(Report).filter(Report.msg_id == payload.msg_id).first()
     if existing:
@@ -135,13 +170,28 @@ def create_report(payload: ReportCreate, db: Session = Depends(get_db)):
 
 
 @router.patch("/{report_id}", response_model=ReportDetail)
-def update_report(report_id: int, payload: ReportUpdate, db: Session = Depends(get_db)):
+def update_report(
+    report_id: int,
+    payload: ReportUpdate,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
     report = db.get(Report, report_id)
     if not report:
         report = db.query(Report).filter(Report.msg_id == report_id).first()
-    if not report:
+    if not report or (not is_operator(principal) and report.user_id != principal.user_id):
         raise HTTPException(status_code=404, detail="Report not found")
     data = payload.model_dump(exclude_unset=True)
+    if principal.role == ROLE_CIVILIAN:
+        privileged = set(data) - {
+            "people", "needs", "gps_lat", "gps_lon", "gps_accuracy",
+            "location", "message",
+        }
+        if privileged:
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot modify dispatch/AI fields on a report",
+            )
     newly_resolved = data.get("resolved") is True and not report.resolved
     for k, v in data.items():
         setattr(report, k, v)
@@ -149,6 +199,8 @@ def update_report(report_id: int, payload: ReportUpdate, db: Session = Depends(g
         report.cluster_id = None
         report.cluster_summary = None
         report.cluster_responders = None
+        if newly_resolved or assignment_service.active_assignment_for_report(db, report.id) is not None:
+            assignment_service.release_active_assignment(db, report.id)
     db.commit()
     db.refresh(report)
     if newly_resolved:
@@ -159,12 +211,22 @@ def update_report(report_id: int, payload: ReportUpdate, db: Session = Depends(g
 
 
 @router.delete("/{report_id}", status_code=204)
-def delete_report(report_id: int, db: Session = Depends(get_db)):
+def delete_report(
+    report_id: int,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     report = db.get(Report, report_id)
     if not report:
         report = db.query(Report).filter(Report.msg_id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
+    assignments = db.query(Assignment).filter(Assignment.report_id == report.id).all()
+    for assignment in assignments:
+        if assignment.active:
+            assignment_service.release_assignment(db, assignment)
+    db.query(Assignment).filter(Assignment.report_id == report.id).delete(synchronize_session=False)
+    db.query(Dispatch).filter(Dispatch.report_id == report.id).delete(synchronize_session=False)
     db.delete(report)
     db.commit()
     return None

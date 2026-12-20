@@ -58,6 +58,11 @@ INCIDENT_CATEGORY_TO_FACILITY = {
     int(Category.SECURITY): "police_station",
 }
 DISPATCH_STATUSES = ("dispatch_initiated", "in_progress", "completed")
+DISPATCH_TRANSITIONS = {
+    "dispatch_initiated": {"in_progress", "completed"},
+    "in_progress": {"completed"},
+    "completed": set(),
+}
 DISPATCH_STATUS_LABELS = {
     "dispatch_initiated": "Dispatch initiated",
     "in_progress": "Simulated response in progress",
@@ -100,6 +105,14 @@ class RouteUnavailableError(OfflineResponderError):
 
 class InvalidDispatchStatusError(OfflineResponderError):
     status_code = 422
+
+
+class InvalidDispatchTransitionError(OfflineResponderError):
+    status_code = 409
+
+
+class DuplicateDispatchError(OfflineResponderError):
+    status_code = 409
 
 
 @dataclass(frozen=True)
@@ -403,6 +416,19 @@ def create_dispatch(
 ) -> tuple[Dispatch, EmergencyFacility]:
     incident_lat, incident_lon = report_coordinates(report)
     required = required_facility_category(report)
+    active_dispatch = (
+        db.query(Dispatch)
+        .filter(
+            Dispatch.report_id == report.id,
+            Dispatch.status.in_(("dispatch_initiated", "in_progress")),
+        )
+        .first()
+    )
+    if active_dispatch is not None:
+        raise DuplicateDispatchError(
+            "This report already has an active simulated dispatch. "
+            "Complete it before creating another."
+        )
     facility = db.get(EmergencyFacility, facility_id)
     if facility is None:
         raise FacilityNotFoundError("Selected emergency facility was not found in the local dataset.")
@@ -455,6 +481,13 @@ def update_dispatch_status(db: Session, dispatch: Dispatch, status: str) -> Disp
     if status not in DISPATCH_STATUSES:
         raise InvalidDispatchStatusError(
             "Unknown dispatch status. Use one of: " + ", ".join(DISPATCH_STATUSES)
+        )
+    current = dispatch.status if dispatch.status in DISPATCH_STATUSES else "dispatch_initiated"
+    if status == current:
+        return dispatch
+    if status not in DISPATCH_TRANSITIONS.get(current, set()):
+        raise InvalidDispatchTransitionError(
+            f"Cannot change dispatch status from {current} to {status}."
         )
     dispatch.status = status
     dispatch.updated_at = _utcnow()

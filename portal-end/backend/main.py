@@ -9,13 +9,21 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-from fastapi import FastAPI
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect
 
-from database import Base, engine
+from auth import (
+    Principal,
+    ROLE_ADMIN,
+    auth_is_configured,
+    authenticate_authorization_header,
+    get_current_principal,
+)
+from database import Base, DATABASE_URL, engine
 from models import Assignment, Dispatch, EmergencyFacility, Message, NetworkEvent, Node, OutboundFrame, Report, Responder, User, VoiceMessage  # noqa: F401
 from network_monitor import reconcile_gateway_ble_state_on_startup
 from packets import esp_manager
@@ -47,7 +55,7 @@ OFFLINE_SWEEP_INTERVAL = 5
 ENABLE_BLE = os.getenv("ENABLE_BLE", "0") == "1"
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "0") == "1"
 
-DEBUG = os.getenv("DEBUG", "1") != "0"
+DEBUG = os.getenv("DEBUG", "0") == "1"
 
 CORS_ORIGINS = [
     origin.strip()
@@ -78,77 +86,59 @@ CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", DEFAULT_CORS_ORIGIN_REGEX).st
 
 
 # --------------------------------------------------
-# Database compatibility
+# Database schema / Alembic consistency
 # --------------------------------------------------
 
-def _ensure_report_columns() -> None:
-    """Add missing report columns to existing databases."""
+ALEMBIC_INI = Path(__file__).resolve().parent / "alembic.ini"
 
-    try:
-        inspector = inspect(engine)
-        columns = {
-            column["name"]
-            for column in inspector.get_columns("reports")
-        }
-    except Exception:
-        logger.exception("Could not inspect reports table")
+
+def _schema_matches_metadata() -> bool:
+    """True when every current model table and column exists."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    for table_name, table in Base.metadata.tables.items():
+        if table_name not in tables:
+            return False
+        columns = {column["name"] for column in inspector.get_columns(table_name)}
+        if not {column.name for column in table.columns}.issubset(columns):
+            return False
+    return True
+
+
+def _prepare_database() -> None:
+    """Bring the database schema up to Alembic head.
+
+    Alembic migrations are the single source of truth.  Existing stamped
+    databases are upgraded in place; an unstamped database that already has
+    the complete current schema (for example a test database created from
+    metadata) is stamped at head.  Older unstamped databases are refused
+    rather than silently altered.
+    """
+    config = AlembicConfig(str(ALEMBIC_INI))
+    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+
+    tables = set(inspect(engine).get_table_names())
+    if not tables:
+        alembic_command.upgrade(config, "head")
+        logger.info("Database initialized with Alembic head schema")
         return
 
-    statements = []
-
-    if "cluster_id" not in columns:
-        statements.append(
-            "ALTER TABLE reports ADD COLUMN cluster_id VARCHAR(64)"
-        )
-        statements.append(
-            "CREATE INDEX IF NOT EXISTS "
-            "ix_reports_cluster_id ON reports (cluster_id)"
-        )
-
-    if "cluster_summary" not in columns:
-        statements.append(
-            "ALTER TABLE reports ADD COLUMN cluster_summary VARCHAR(600)"
-        )
-
-    if "cluster_responders" not in columns:
-        statements.append(
-            "ALTER TABLE reports ADD COLUMN cluster_responders JSON"
-        )
-
-    added_resolved = "resolved" not in columns
-
-    if added_resolved:
-        statements.append(
-            "ALTER TABLE reports ADD COLUMN "
-            "resolved BOOLEAN NOT NULL DEFAULT FALSE"
-        )
-
-    if not statements:
+    if "alembic_version" in tables:
+        alembic_command.upgrade(config, "head")
+        logger.info("Database migrations applied to Alembic head")
         return
 
-    with engine.begin() as connection:
+    if _schema_matches_metadata():
+        alembic_command.stamp(config, "head")
+        logger.warning(
+            "Unversioned database already matched current metadata; stamped Alembic head"
+        )
+        return
 
-        for statement in statements:
-            connection.execute(text(statement))
-
-        if added_resolved:
-            connection.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS "
-                    "ix_reports_resolved ON reports (resolved)"
-                )
-            )
-
-            connection.execute(
-                text(
-                    "UPDATE reports SET resolved = TRUE "
-                    "WHERE lower(status) IN ('resolved', 'closed')"
-                )
-            )
-
-    logger.info(
-        "Database compatibility updates completed: %s",
-        len(statements)
+    raise RuntimeError(
+        "Existing database has no Alembic version and does not match the current "
+        "schema. Back it up, then run `alembic stamp <base-revision>` / "
+        "`alembic upgrade head` manually before starting the backend."
     )
 
 
@@ -186,11 +176,15 @@ async def lifespan(app: FastAPI):
 
     logger.info("Starting FastAPI backend...")
 
-    # Initialize database tables
-    Base.metadata.create_all(bind=engine)
+    if not auth_is_configured():
+        logger.warning(
+            "No API bearer tokens are configured. Protected endpoints will return "
+            "503 until CLAMOR_ADMIN_TOKEN (and optional responder/civilian tokens) "
+            "are set in portal-end/backend/.env."
+        )
 
-    # Apply compatibility updates
-    _ensure_report_columns()
+    # Apply Alembic migrations (single source of truth for schema changes).
+    _prepare_database()
 
     # Seed bundled local emergency facilities (hospitals, police, fire stations)
     try:
@@ -299,9 +293,19 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_origin_regex=CORS_ORIGIN_REGEX or None,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Range"],
 )
+
+
+@app.get("/api/auth/me")
+def auth_me(principal: Principal = Depends(get_current_principal)):
+    """Validate a bearer token and return its role/scope for the portal."""
+    return {
+        "role": principal.role,
+        "subject": principal.subject,
+        "user_id": principal.user_id,
+    }
 
 
 # --------------------------------------------------
@@ -337,13 +341,30 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 STATIC_DIR.mkdir(exist_ok=True)
 
-if STATIC_DIR.exists():
+# --------------------------------------------------
+# Debug page
+# --------------------------------------------------
 
-    app.mount(
-        "/static",
-        StaticFiles(directory=str(STATIC_DIR)),
-        name="static"
-    )
+@app.get("/debug", include_in_schema=False)
+async def debug_page(authorization: str | None = Header(default=None)):
+
+    if not DEBUG:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    principal = authenticate_authorization_header(authorization)
+    if principal.role != ROLE_ADMIN:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+
+    idx = STATIC_DIR / "debug.html"
+
+    if idx.exists():
+
+        return FileResponse(str(idx))
+
+    return {
+        "detail": "debug.html not found",
+        "hint": "Check portal-end/backend/static/debug.html"
+    }
 
 
 # --------------------------------------------------
@@ -358,23 +379,4 @@ async def root():
         "service": "net0 Portal",
         "ble_enabled": ENABLE_BLE,
         "ble_connected": esp_manager.is_ble_connected(),
-    }
-
-
-# --------------------------------------------------
-# Debug page
-# --------------------------------------------------
-
-@app.get("/debug", include_in_schema=False)
-async def debug_page():
-
-    idx = STATIC_DIR / "debug.html"
-
-    if idx.exists():
-
-        return FileResponse(str(idx))
-
-    return {
-        "detail": "debug.html not found",
-        "hint": "Check portal-end/backend/static/debug.html"
     }

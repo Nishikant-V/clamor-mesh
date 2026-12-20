@@ -6,3 +6,19 @@ clamor-mesh/
 # SQLite databases (never commit runtime data)
 *.db
 portal.db
+
+# Python caches / test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vite/
+
+# Local secrets, runtime audio and backups (never commit)
+*.pem
+*.key
+portal-end/backend/storage/
+portal-end/backend/backups/
+portal-end/responder-portal/map-backups/
+
+# Generated documentation artifacts
+portal-end/backend/docs/*.pdf

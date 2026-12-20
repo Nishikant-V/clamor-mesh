@@ -1,23 +1,70 @@
 import json
+import logging
 import random
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from auth import require_admin
 from database import Base, engine, get_db, SessionLocal
+from models.emergency import Dispatch, EmergencyFacility
+from models.message import Message, VoiceMessage
+from models.network_event import NetworkEvent
+from models.outbound_frame import OutboundFrame
+from models.responder import Assignment, Responder
 from models.user import User
 from models.report import Report
 from models.node import Node, utcnow
-from models.message import Message
 from packets.packet_handler import handle_uplink
 from packets.serial_schema import Report as ReportPkt, UserReply as UserReplyPkt, Heartbeat as HeartbeatPkt, Neighbor, Role
 from packets.serial_schema import priority_from_category
 
-router = APIRouter(prefix="/api/debug", tags=["debug"])
+logger = logging.getLogger(__name__)
+router = APIRouter(
+    prefix="/api/debug",
+    tags=["debug"],
+    dependencies=[Depends(require_admin)],
+)
+
+
+def _remove_voice_files(db: Session) -> None:
+    """Best-effort removal of audio files belonging to rows about to be reset."""
+    names = [row[0] for row in db.query(VoiceMessage.storage_name).all() if row[0]]
+    if not names:
+        return
+    try:
+        from routes import messages as messages_route
+
+        for name in names:
+            try:
+                path = messages_route._voice_storage_path(name)
+                if path.is_file():
+                    path.unlink()
+            except Exception:
+                logger.warning("Could not remove voice file during debug reset", exc_info=True)
+    except Exception:
+        logger.exception("Voice storage cleanup unavailable during debug reset")
+
+
+def _clear_all_data(db: Session) -> None:
+    """Delete all application rows in dependency-safe order."""
+    _remove_voice_files(db)
+    db.query(Assignment).delete(synchronize_session=False)
+    db.query(Dispatch).delete(synchronize_session=False)
+    db.query(VoiceMessage).delete(synchronize_session=False)
+    db.query(Message).delete(synchronize_session=False)
+    db.query(Report).delete(synchronize_session=False)
+    db.query(NetworkEvent).delete(synchronize_session=False)
+    db.query(OutboundFrame).delete(synchronize_session=False)
+    db.query(Node).delete(synchronize_session=False)
+    db.query(EmergencyFacility).delete(synchronize_session=False)
+    db.query(Responder).delete(synchronize_session=False)
+    db.query(User).delete(synchronize_session=False)
+    db.flush()
 
 
 # ---------- export / import / reset ----------
@@ -41,6 +88,7 @@ def export_db(db: Session = Depends(get_db)):
             "location": r.location, "message": r.message, "created_at": r.created_at.isoformat() if r.created_at else None,
             "acked_at": r.acked_at.isoformat() if r.acked_at else None, "status": r.status,
             "resolved": bool(r.resolved),
+            "priority": r.priority,
             "ai_priority": r.ai_priority, "ai_category": r.ai_category, "ai_summary": r.ai_summary,
             "ai_responders": r.ai_responders,
         }
@@ -67,17 +115,13 @@ class ImportPayload(BaseModel):
     reports: list[dict] = Field(default_factory=list)
     nodes: list[dict] = Field(default_factory=list)
     messages: list[dict] = Field(default_factory=list)
-    mode: str = Field(default="merge", description="merge or replace")
+    mode: Literal["merge", "replace"] = Field(default="merge", description="merge or replace")
 
 @router.post("/import")
 def import_db(payload: ImportPayload, db: Session = Depends(get_db)):
-    """Import JSON previously exported. mode=replace truncates first; merge upserts."""
+    """Import JSON previously exported. mode=replace truncates all tables first; merge upserts."""
     if payload.mode == "replace":
-        # delete in FK order
-        db.query(Report).delete()
-        db.query(Message).delete()
-        db.query(Node).delete()
-        db.query(User).delete()
+        _clear_all_data(db)
         db.commit()
 
     # users first
@@ -158,6 +202,7 @@ def import_db(payload: ImportPayload, db: Session = Depends(get_db)):
             created_at=parse_dt2(r.get("created_at")) or utcnow(), acked_at=parse_dt2(r.get("acked_at")),
             status=r.get("status","received"),
             resolved=bool(r.get("resolved", str(r.get("status", "")).lower() in {"resolved", "closed"})),
+            priority=r.get("priority", priority_from_category(r.get("category", 0))),
             ai_priority=r.get("ai_priority"), ai_category=r.get("ai_category"), ai_summary=r.get("ai_summary"),
             ai_responders=r.get("ai_responders"),
         )
@@ -192,11 +237,8 @@ def import_db(payload: ImportPayload, db: Session = Depends(get_db)):
 
 @router.post("/reset")
 def reset_db(db: Session = Depends(get_db)):
-    """DANGER: delete all rows. Use for testing."""
-    db.query(Report).delete()
-    db.query(Message).delete()
-    db.query(Node).delete()
-    db.query(User).delete()
+    """DANGER: delete all rows in all application tables. Admin/debug only."""
+    _clear_all_data(db)
     db.commit()
     return {"status": "reset", "detail": "all tables truncated"}
 

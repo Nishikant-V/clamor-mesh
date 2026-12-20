@@ -1,32 +1,33 @@
-# React + TypeScript + Vite
+# CLAMOR MESH responder portal
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript + Vite dashboard for the CLAMOR MESH emergency network.
 
-Currently, two official plugins are available:
+## Development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The portal expects the FastAPI backend at `http://127.0.0.1:8000` by default
+(see `.env.example` for optional Vite port/proxy/map settings). On first load
+it asks for an API bearer token; configure tokens in
+`portal-end/backend/.env` (see the root `README.md`). The token is validated
+with `GET /api/auth/me`, attached as `Authorization: Bearer <token>` to API and
+voice-upload requests, and kept only in the current tab's session storage.
+Failed authentication or a `401` clears the token and returns to the sign-in
+screen.
+
+## Build and checks
+
+```bash
+npm run build
+npm run lint
+npm run preview
+```
+
+## Offline map data
+
+The map and routing data under `public/maps/` are bundled locally and
+documented in `public/maps/README.md`. Local backup archives under
+`map-backups/` are not part of the app build and are ignored by Git.

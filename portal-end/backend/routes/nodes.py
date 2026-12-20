@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from auth import Principal, require_admin, require_operator
 from database import get_db
 from models.node import Node, utcnow
 from schemas.node import NodeOut
@@ -39,12 +40,15 @@ class NodeUpdate(BaseModel):
 
 
 @router.get("", response_model=list[NodeOut])
-def list_nodes(db: Session = Depends(get_db)):
+def list_nodes(
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     return db.query(Node).order_by(Node.node_id).all()
 
 
 @router.get("/gateway")
-def get_gateway_status():
+def get_gateway_status(_principal: Principal = Depends(require_operator)):
     from packets import esp_manager
     from packets.packet_handler import get_recent_packets
 
@@ -56,14 +60,21 @@ def get_gateway_status():
 
 
 @router.get("/packets")
-def list_recent_packets(limit: int = 50):
+def list_recent_packets(
+    limit: int = 50,
+    _principal: Principal = Depends(require_operator),
+):
     from packets.packet_handler import get_recent_packets
 
     return get_recent_packets(limit)
 
 
 @router.get("/{node_id}", response_model=NodeOut)
-def get_node(node_id: int, db: Session = Depends(get_db)):
+def get_node(
+    node_id: int,
+    _principal: Principal = Depends(require_operator),
+    db: Session = Depends(get_db),
+):
     node = db.get(Node, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
@@ -71,7 +82,11 @@ def get_node(node_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=NodeOut, status_code=201)
-def create_node(payload: NodeCreate, db: Session = Depends(get_db)):
+def create_node(
+    payload: NodeCreate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     if db.get(Node, payload.node_id):
         raise HTTPException(status_code=409, detail="Node already exists")
     node = Node(
@@ -94,7 +109,12 @@ def create_node(payload: NodeCreate, db: Session = Depends(get_db)):
 
 
 @router.patch("/{node_id}", response_model=NodeOut)
-def update_node(node_id: int, payload: NodeUpdate, db: Session = Depends(get_db)):
+def update_node(
+    node_id: int,
+    payload: NodeUpdate,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     node = db.get(Node, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
@@ -108,7 +128,11 @@ def update_node(node_id: int, payload: NodeUpdate, db: Session = Depends(get_db)
 
 
 @router.delete("/{node_id}", status_code=204)
-def delete_node(node_id: int, db: Session = Depends(get_db)):
+def delete_node(
+    node_id: int,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     node = db.get(Node, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")

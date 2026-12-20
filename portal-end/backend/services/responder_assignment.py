@@ -304,3 +304,21 @@ def active_assignment_for_responder(db: Session, responder_id: int) -> Assignmen
         .order_by(Assignment.assigned_at.desc(), Assignment.id.desc())
         .first()
     )
+
+
+def release_assignment(db: Session, assignment: Assignment) -> Assignment:
+    """Deactivate an assignment and free its responder if no other active work remains."""
+    assignment.active = False
+    db.flush()
+    responder = db.get(Responder, assignment.responder_id)
+    if responder is not None and (responder.availability or "").upper() == "ASSIGNED":
+        if active_assignment_for_responder(db, responder.id) is None:
+            responder.availability = "AVAILABLE"
+    return assignment
+
+
+def release_active_assignment(db: Session, report_id: int) -> Assignment | None:
+    assignment = active_assignment_for_report(db, report_id)
+    if assignment is None:
+        return None
+    return release_assignment(db, assignment)

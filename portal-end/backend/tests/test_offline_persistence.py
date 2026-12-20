@@ -56,7 +56,7 @@ def isolated_offline_env(monkeypatch):
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"})
 
 
 def _report_payload(msg_id: int, **overrides) -> dict:
@@ -83,7 +83,7 @@ def _report_payload(msg_id: int, **overrides) -> dict:
 def test_offline_startup_serves_health_without_ble_or_gemini(monkeypatch):
     assert main.ENABLE_BLE is False
     assert "GEMINI_API_KEY" in os.environ and os.environ["GEMINI_API_KEY"] == ""
-    with TestClient(main.app) as test_client:
+    with TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"}) as test_client:
         assert test_client.get("/api/health").json() == {"status": "online"}
         assert test_client.get("/").json()["status"] == "online"
         stats = test_client.get("/api/stats")
@@ -203,7 +203,7 @@ def test_core_records_and_messages_survive_app_restart(client, monkeypatch, tmp_
 
     # Simulate a new process opening the same SQLite file.
     engine.dispose()
-    with TestClient(main.app) as restarted:
+    with TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"}) as restarted:
         reports = restarted.get("/api/reports?user_id=9201").json()
         assert any(item["id"] == report["id"] for item in reports)
 

@@ -30,6 +30,7 @@ os.environ["DEBUG"] = "0"
 from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
+from auth import Principal  # noqa: E402
 from database import Base, SessionLocal, engine  # noqa: E402
 from models import Message, Report, User  # noqa: E402
 from packets import packet_codec, packet_handler  # noqa: E402
@@ -58,7 +59,7 @@ def isolated_voice_env(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"})
 
 
 def _add_user(user_id: int = 42, origin: int = 1) -> None:
@@ -518,6 +519,7 @@ def test_interrupted_voice_upload_removes_partial_file_and_row(
                     reply_to=0,
                     duration_ms=1000,
                     transport="http",
+                    principal=Principal(role="admin", subject="test"),
                     db=db,
                 )
             )

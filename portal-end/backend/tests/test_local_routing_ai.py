@@ -47,7 +47,7 @@ def isolated_db():
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Authorization": f"Bearer {os.environ['CLAMOR_ADMIN_TOKEN']}"})
 
 
 def _payload(msg_id: int, **overrides) -> dict:
